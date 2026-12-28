@@ -58,7 +58,7 @@ async function api(metodo, ruta, datos) {
 
 // ---------- Estado y navegación ----------
 const VISTAS = { mes: 'Mes', resumen: 'Resumen', cuotas: 'Cuotas', cuentas: 'Cuentas', tarjetas: 'Tarjetas', ajustes: 'Ajustes' };
-let base = { cards: [], categories: [], bills: [], loans: [] };
+let base = { cards: [], categories: [], bills: [], loans: [], limits: { default: null, months: [] } };
 let vista = 'mes';
 let mes = mesDe(hoyLocal());
 let verTerminadas = false;
@@ -137,7 +137,7 @@ function vistaMes(r) {
       h('dl', { class: 'partes' },
         [['Pagado', t.paid], ['Por pagar', t.unpaid], ['Cuentas por llegar (estimado)', t.bills_estimate], ['Total proyectado', t.spent + t.bills_estimate]]
           .map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', { class: 'num' }, plata(v))))),
-      bloqueTope(t.spent + t.bills_estimate, r.limit)),
+      bloqueTope(t.spent + t.bills_estimate, r)),
     h('div', { class: 'columnas' },
       h('div', {},
         seccion('Tarjetas', null, r.cards.length ? lista(r.cards.map((c) => filaTarjeta(c, hoy)))
@@ -152,14 +152,15 @@ function vistaMes(r) {
           h('div', { class: 'cuerpo' }, c.name, h('div', { class: 'medida' }, h('i', { ancho: (c.amount / max) * 100 }))),
           h('div', { class: 'lado num' }, plata(c.amount)))))),
         seccion('Próximos meses', null, lista(r.upcoming.map((u) => h('button', { type: 'button', class: 'fila', onclick: () => irAMes(u.month) },
-          h('span', { class: 'cuerpo' }, mayus(mesLargo(u.month)), avisoCorto(u.committed + u.bills_estimate, r.limit)),
+          h('span', { class: 'cuerpo' }, mayus(mesLargo(u.month)), avisoCorto(u.committed + u.bills_estimate, u.limit)),
           h('span', { class: 'lado num' }, plata(u.committed), u.bills_estimate > 0 && h('div', { class: 'suave' }, `+ ${plata(u.bills_estimate)} en cuentas`)))))))),
   ];
 }
 
 /** Compara el total proyectado (gastos más cuentas por llegar) con el tope. */
-function bloqueTope(total, tope) {
-  if (!tope) return h('div', { class: 'tope' }, h('p', { class: 'suave' }, 'Define un tope para que la app te avise antes de pasarte.'), boton('Definir tope', () => formTope(null)));
+function bloqueTope(total, r) {
+  const tope = r.limit;
+  if (!tope) return h('div', { class: 'tope' }, h('p', { class: 'suave' }, 'Define un tope para que la app te avise antes de pasarte.'), boton('Definir tope', () => formTope()));
   const nivel = nivelTope(total, tope);
   const pct = Math.floor((total / tope) * 100);
   const texto = {
@@ -170,8 +171,8 @@ function bloqueTope(total, tope) {
   return h('div', { class: `tope ${nivel}` },
     h('div', { class: 'cuerpo' }, h('b', {}, texto),
       h('div', { class: 'medida' }, h('i', { ancho: Math.min(100, pct) })),
-      h('span', { class: 'suave' }, `Proyectado: ${pct}% de ${plata(tope)}`)),
-    boton('Cambiar tope', () => formTope(tope)));
+      h('span', { class: 'suave' }, `Proyectado: ${pct}% de ${plata(tope)}${r.limit_own ? ', tope sólo de este mes' : ''}`)),
+    boton('Cambiar tope', () => formTope(r.month)));
 }
 function avisoCorto(total, tope) {
   const nivel = nivelTope(total, tope);
@@ -226,6 +227,7 @@ const SIN = 'Sin registro';
 
 function vistaResumen(r) {
   const actual = r.months.at(-1);
+  const conTope = r.months.some((m) => m.limit);
   const hay = r.months.some((m) => m.amount != null);
   const grupo = (label, tipo, items) => items.length > 0 && h('optgroup', { label }, items.map((i) => {
     const o = h('option', { value: `${tipo}-${i.id}` }, i.name);
@@ -262,12 +264,13 @@ function vistaResumen(r) {
         h('div', { class: 'cabeza' }, h('div', {}, h('h2', {}, r.type === 'todo' ? 'Gasto por mes' : `${r.name}, por mes`),
           h('p', { class: 'suave' }, `${mayus(mesLargo(r.months[0].month))} a ${mesLargo(actual.month)}`)), cargar),
         grafico(r),
+        conTope && h('p', { class: 'leyenda num' }, h('i', { class: 'referencia' }), `Tope mensual. ${actual.limit ? `Este mes: ${plata(actual.limit)}` : 'Este mes no tiene'}`),
         h('p', { class: 'suave' }, nota),
         h('details', {}, h('summary', {}, 'Ver como tabla'), h('table', {},
-          h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Mes'), h('th', { scope: 'col' }, 'Monto'))),
+          h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Mes'), h('th', { scope: 'col' }, 'Monto'), conTope && h('th', { scope: 'col' }, 'Tope'))),
           h('tbody', {}, [...r.months].reverse().map((m) => h('tr', {}, h('th', { scope: 'row' }, mayus(mesLargo(m.month))),
-            h('td', { class: 'num' }, m.amount == null ? SIN : plata(m.amount)))),
-          r.limit && h('tr', {}, h('th', { scope: 'row' }, 'Tope mensual'), h('td', { class: 'num' }, plata(r.limit))))))),
+            h('td', { class: 'num' }, m.amount == null ? SIN : plata(m.amount)),
+            conTope && h('td', { class: 'num' }, m.limit ? plata(m.limit) : 'Sin tope'))))))),
       r.type === 'todo' && h('div', { class: 'dos' },
         ranking('Cuentas, total 12 meses', 'cuenta', r.bills), ranking('Categorías, total 12 meses', 'categoria', r.categories)),
     ],
@@ -276,7 +279,7 @@ function vistaResumen(r) {
 
 /** Columnas de 12 meses. Cada columna ocupa todo el alto como zona para tocar. */
 function grafico(r) {
-  const mayor = Math.max(1, r.limit ?? 0, ...r.months.map((m) => m.amount ?? 0));
+  const mayor = Math.max(1, ...r.months.map((m) => Math.max(m.amount ?? 0, m.limit ?? 0)));
   const potencia = 10 ** Math.floor(Math.log10(mayor / 4));
   const paso = Math.max(1, [1, 2, 2.5, 5, 10].map((x) => x * potencia).find((x) => x * 4 >= mayor));
   const techo = paso * Math.ceil(mayor / paso);
@@ -289,14 +292,14 @@ function grafico(r) {
     const valor = m.amount == null ? SIN : plata(m.amount);
     const mostrar = () => {
       globo.replaceChildren(...[h('b', {}, valor), h('span', {}, mayus(mesLargo(m.month)) + (i === 11 ? ', en curso' : '')),
-        r.limit && h('span', {}, `Tope ${plata(r.limit)}`)].filter(Boolean));
+        m.limit && h('span', {}, `Tope ${plata(m.limit)}`)].filter(Boolean));
       globo.hidden = false;
       globo.style.left = `${((i + 0.5) / 12) * 100}%`;
       globo.style.transform = `translateX(-${(i / 11) * 100}%)`;
     };
     const ocultar = () => { globo.hidden = true; };
     return h('button', {
-      type: 'button', class: 'col', 'aria-label': `${mesLargo(m.month)}: ${valor}`,
+      type: 'button', class: 'col', 'aria-label': `${mesLargo(m.month)}: ${valor}${m.limit ? `, tope ${plata(m.limit)}` : ''}`,
       onpointerenter: mostrar, onpointerleave: (e) => { if (e.pointerType === 'mouse') ocultar(); }, onfocus: mostrar, onclick: mostrar, onblur: ocultar,
     }, m.amount == null ? h('span', { class: 'nada', 'aria-hidden': 'true' }, '–') : barra);
   });
@@ -305,7 +308,12 @@ function grafico(r) {
     h('div', { class: 'trazo' },
       Array.from({ length: Math.round(techo / paso) + 1 }, (_, k) => linea(k * paso, 'guia')),
       h('div', { class: 'cols' }, barras),
-      r.limit && linea(r.limit, 'referencia', h('span', {}, `Tope ${plata(r.limit)}`)), globo),
+      r.months.map((m, i) => {
+        if (!m.limit) return null;
+        const el = linea(m.limit, 'referencia');
+        el.style.left = `${(i / 12) * 100}%`;
+        return el;
+      }), globo),
     h('div', { class: 'meses', 'aria-hidden': 'true' }, r.months.map((m) => h('span', {}, mesCorto(m.month).slice(0, 3)))));
 }
 
@@ -388,6 +396,11 @@ function vistaAjustes() {
   temas.addEventListener('change', () => window.tema.guardar(temas.value));
   return [
     h('div', { class: 'cabeza' }, h('h1', {}, 'Ajustes')),
+    seccion('Tope mensual', boton('Ajustar un mes', () => formTope(mesDe(hoyLocal()))), lista([
+      ['', 'Todos los meses (por defecto)', base.limits.default],
+      ...base.limits.months.map((x) => [x.month, `Sólo ${mesLargo(x.month)}`, x.amount]),
+    ].map(([m, nombre, monto]) => h('button', { type: 'button', class: 'fila', onclick: () => formTope(m) },
+      h('span', { class: 'cuerpo' }, nombre), h('span', { class: 'lado num' }, monto ? plata(monto) : 'Sin tope'))))),
     seccion('Categorías', boton('Agregar categoría', () => formCategoria()),
       lista(base.categories.map((c) => h('button', { type: 'button', class: 'fila', onclick: () => formCategoria(c) }, h('span', { class: 'cuerpo' }, c.name), h('span', { class: 'suave' }, 'Editar'))))),
     seccion('Apariencia', null, h('div', { class: 'panel vacio' }, campo('Tema', temas, 'Se recuerda sólo en este equipo.'))),
@@ -542,19 +555,39 @@ function formGasto(g = {}) {
   actualizar();
 }
 
-function formTope(actual) {
-  const monto = inputMonto(actual, 'monto');
+/** Tope por defecto o de un mes. Sin `elegido`, parte en el por defecto. */
+function formTope(elegido) {
+  const { default: general, months: propios } = base.limits;
+  const propio = (m) => propios.find((x) => x.month === m)?.amount;
+  const actual = mesDe(hoyLocal());
+  const meses = [...new Set([...Array.from({ length: 37 }, (_, i) => sumarMeses(actual, i - 12)), ...propios.map((x) => x.month), ...(elegido ? [elegido] : [])])].sort();
+  const alcance = opciones(elegido, [['', 'Todos los meses (por defecto)'],
+    ...meses.map((m) => [m, `Sólo ${mesLargo(m)}${propio(m) ? ` (${plata(propio(m))})` : ''}`])]);
+  const monto = inputMonto(null, 'monto');
+  const pista = h('p', { class: 'pista' });
+  const quitar = h('span');
+  const mesElegido = () => alcance.value || null;
+  const alCambiar = () => {
+    const m = mesElegido();
+    const valor = (m && propio(m)) || general;
+    monto.value = valor ? nf.format(valor) : '';
+    pista.textContent = !m ? 'Rige en todos los meses, también los pasados, salvo los que tengan un tope propio.'
+      : general ? `Los meses sin tope propio siguen en ${plata(general)}.` : 'Los meses sin tope propio siguen sin aviso.';
+    quitar.textContent = m && general ? 'Usar el por defecto' : 'Quitar tope';
+    quitar.parentElement.hidden = !(m ? propio(m) : general);
+  };
   abrirForm({
     titulo: 'Tope mensual',
-    cuerpo: [campo('Máximo que quieres gastar al mes', monto),
-      h('p', { class: 'pista' }, 'Se aplica a todos los meses. Te avisa desde el 80%, contando también las cuentas que aún no llegan.')],
+    cuerpo: [campo('Se aplica a', alcance), campo('Máximo que quieres gastar', monto), pista],
     listo: 'Tope guardado',
     guardar: () => {
       if (!leerMonto(monto)) throw new Error('Escribe el monto del tope.');
-      return api('PUT', 'tope', { amount: leerMonto(monto) });
+      return api('PUT', 'tope', { amount: leerMonto(monto), month: mesElegido() });
     },
-    archivar: actual && { texto: 'Quitar tope', listo: 'Tope quitado', fn: () => api('PUT', 'tope', { amount: null }) },
+    archivar: { texto: quitar, listo: 'Tope quitado', fn: () => api('PUT', 'tope', { amount: null, month: mesElegido() }) },
   });
+  alcance.addEventListener('change', alCambiar);
+  alCambiar();
 }
 
 function formTarjeta(t) {

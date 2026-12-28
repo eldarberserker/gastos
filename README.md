@@ -23,7 +23,7 @@ npm start        # http://127.0.0.1:4080
 - **Cuentas no mensuales:** pueden cobrarse cada 2, 3, 6 o 12 meses y vencer meses después del cobro. Sólo aparecen pendientes en los meses que les toca.
 - **Créditos:** cada cuota cuenta en el mes en que vence. Las pagadas antes de registrar el crédito cuentan en el avance, no en el gasto.
 - **Pago de varios meses:** pagado directo, cada parte cuenta en el mes que cubre; con tarjeta, todo cuenta en el mes que la factura.
-- **Tope mensual:** es uno solo para todos los meses y se compara con lo gastado más las cuentas por llegar. Avisa desde el 80%. Al anotar una compra en cuotas, el aviso revisa el mes de la primera; los siguientes se ven en «Próximos meses».
+- **Tope mensual:** hay uno por defecto y cada mes puede tener el suyo. Cambiar el por defecto también rige en los meses pasados sin ajuste. Se compara con lo gastado más las cuentas por llegar. Avisa desde el 80%. Al anotar una compra en cuotas, el aviso revisa el mes de la primera; los siguientes se ven en «Próximos meses».
 - **Resumen de 12 meses:** el total y las categorías usan el mes facturado; una cuenta usa el mes que cubre cada pago. El promedio omite el mes en curso y los meses sin registro.
 
 ## Colores

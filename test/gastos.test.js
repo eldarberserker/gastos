@@ -111,9 +111,22 @@ test('tope mensual: niveles, guardar y quitar', () => {
   s.fijarTope({ amount: 500000 });
   s.fijarTope({ amount: 600000 });
   assert.equal(s.resumen('2027-03').limit, 600000);
+  s.fijarTope({ amount: 900000, month: '2027-01' });
+  const topes = (m) => { const r = s.resumen(m); return [r.limit, r.limit_own]; };
+  assert.deepEqual([topes('2027-01'), topes('2027-02')], [[900000, true], [600000, false]]);
+  assert.deepEqual(s.resumen('2026-12').upcoming.slice(0, 2).map((u) => u.limit), [900000, 600000]);
+  s.fijarTope({ amount: 300000, month: '2026-11' });
+  assert.deepEqual(s.topes().months.map((x) => [x.month, x.amount]), [['2026-11', 300000], ['2027-01', 900000]]);
+  s.fijarTope({ amount: 650000 });
+  assert.deepEqual(s.evolucion('todo').months.slice(-3).map((m) => m.limit), [650000, 300000, 650000]);
+  s.fijarTope({ amount: null, month: '2026-11' });
+  assert.equal(s.resumen('2026-11').limit, 650000);
+  assert.throws(() => s.fijarTope({ amount: 1, month: '2027-13' }), /Mes/);
+  assert.throws(() => s.fijarTope({ amount: 0, month: '2027-01' }), /El tope/);
   assert.throws(() => s.fijarTope({ amount: 0 }), /El tope/);
   s.fijarTope({ amount: null });
   assert.equal(s.resumen('2026-12').limit, null);
+  assert.equal(s.resumen('2027-01').limit, 900000);
 });
 
 test('evolución: una cuenta usa el mes que cubre, y el total el facturado', () => {
@@ -213,10 +226,12 @@ test('migración: una base de la versión 1 conserva sus cuentas', (t) => {
     ALTER TABLE bills DROP COLUMN card_id; ALTER TABLE bills DROP COLUMN due_offset;`);
   const sql = db.prepare("SELECT sql FROM sqlite_master WHERE name='bills'").get().sql;
   assert.match(sql, /every_months/);
-  db.exec('DROP TABLE loans; ALTER TABLE bills DROP COLUMN every_months; PRAGMA user_version = 1');
+  db.exec("INSERT INTO settings VALUES ('monthly_limit', '500000')");
+  db.exec('DROP TABLE month_limits; DROP TABLE loans; ALTER TABLE bills DROP COLUMN every_months; PRAGMA user_version = 1');
   db.close();
   db = abrirDb(ruta);
   const b = crearStore(db, () => HOY).cuentas()[0];
+  assert.equal(crearStore(db, () => HOY).resumen('2026-12').limit, 500000);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM loans').get().n, 0);
   assert.deepEqual([b.name, b.every_months, b.due_offset, b.card_id], ['Luz', 1, 0, null]);
   db.close();

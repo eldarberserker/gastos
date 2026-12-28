@@ -37,5 +37,6 @@ g(f(0, 11), 'Luz casa', 46730, 'Luz', { bill_id: luz, bill_month: mes });
 g(f(0, 5), 'Internet hogar', 24990, 'Internet', { bill_id: net, bill_month: mes, card_id: master });
 s.crearCredito({ name: 'Crédito auto', category_id: cat.Otros, total: 24, paid_count: 9, amount: 98000, last_amount: 97950, next_due: fechaEnMes(sumarMeses(mes, 1), 3) });
 s.fijarTope({ amount: 550000 });
+s.fijarTope({ amount: 700000, month: sumarMeses(mes, -3) });
 
 server.listen(4100, '127.0.0.1', () => console.log(`Demo en http://localhost:4100  contraseña: ${CLAVE}`));

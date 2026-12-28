@@ -128,8 +128,9 @@ button.fila:hover { background: var(--bg-subtle); }
 .col i { display: block; width: min(24px, 100%); min-height: 1px; border-radius: 4px 4px 0 0; background: var(--accent); }
 .col:hover, .col:focus-visible { background: var(--bg-subtle); }
 .nada { color: var(--text-muted); }
-.referencia { position: absolute; left: 0; right: 0; height: 1.5px; pointer-events: none; background: repeating-linear-gradient(90deg, var(--semantic-warn) 0 6px, transparent 6px 10px); }
-.referencia span { position: absolute; right: 0; bottom: 4px; padding: 1px 5px; border-radius: 4px; background: var(--bg-surface); font-size: .75rem; font-weight: 600; }
+.referencia { position: absolute; width: calc(100% / 12); height: 1.5px; pointer-events: none; background: repeating-linear-gradient(90deg, var(--semantic-warn) 0 6px, transparent 6px 10px); }
+.leyenda { display: flex; align-items: center; gap: 8px; font-size: .875rem; }
+.leyenda .referencia { position: static; flex: none; width: 26px; }
 .globo { position: absolute; bottom: calc(100% + 6px); z-index: 1; pointer-events: none; display: grid; padding: 6px 10px; border-radius: 8px; background: var(--text-primary); color: var(--bg-canvas); font-size: .8125rem; line-height: 1.35; white-space: nowrap; }
 .globo b { font-size: .9375rem; }
 .meses { grid-column: 2; display: flex; margin-top: 6px; font-size: .75rem; color: var(--text-muted); }

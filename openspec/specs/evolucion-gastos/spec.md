@@ -50,11 +50,15 @@ El sistema SHALL excluir el mes actual del promedio, porque puede estar incomple
 - **THEN** el promedio no baja por el mes actual
 
 ### Requirement: Tope en la vista general
-El sistema SHALL mostrar el tope mensual como referencia sólo en el gasto total.
+El sistema SHALL mostrar como referencia el tope de cada mes, sólo en el gasto total.
 
 #### Scenario: Con tope definido
 - **WHEN** hay tope y se ve el total
-- **THEN** aparece una línea con el nombre y el monto del tope
+- **THEN** aparece una línea a la altura del tope de cada mes, con el monto del mes actual
+
+#### Scenario: Un mes con tope propio
+- **WHEN** un mes tiene un tope distinto
+- **THEN** la línea cambia de altura en ese mes, y el valor se ve al tocarlo y en la tabla
 
 ### Requirement: Valores accesibles
 El sistema SHALL entregar cada valor del gráfico también al tocarlo, con teclado y en una tabla.

@@ -60,6 +60,8 @@ const MIGRACIONES = [
      last_amount INTEGER NOT NULL CHECK (last_amount > 0),
      due_day INTEGER NOT NULL CHECK (due_day BETWEEN 1 AND 31)
    );`,
+  // Sólo los meses con tope propio; los demás usan settings.monthly_limit.
+  'CREATE TABLE month_limits (month TEXT PRIMARY KEY, amount INTEGER NOT NULL CHECK (amount > 0));',
 ];
 
 const CATEGORIAS = [

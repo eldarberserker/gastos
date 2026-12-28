@@ -51,7 +51,7 @@ export function crearApp(db, { confiarProxy = false, cookieSegura = false, hoy }
   const estaticos = cargarEstaticos();
 
   const rutas = [
-    ['GET', /^\/api\/base$/, () => ({ cards: s.tarjetas(), categories: s.categorias(), bills: s.cuentas(), loans: s.creditos() })],
+    ['GET', /^\/api\/base$/, () => ({ cards: s.tarjetas(), categories: s.categorias(), bills: s.cuentas(), loans: s.creditos(), limits: s.topes() })],
     ['GET', /^\/api\/mes\/([\d-]+)$/, (_, mes) => s.resumen(mes)],
     ['GET', /^\/api\/evolucion$/, () => s.evolucion('todo')],
     ['GET', /^\/api\/evolucion\/(cuenta|categoria)\/(\d+)$/, (_, tipo, id) => s.evolucion(tipo, +id)],

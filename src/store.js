@@ -401,9 +401,10 @@ export function crearStore(db, hoy = hoyLocal) {
         FROM installments i JOIN expenses e ON e.id = i.expense_id
         WHERE e.category_id = ? AND i.month BETWEEN ? AND ? GROUP BY i.month`).all(id, ...rango12))) };
     }
+    const general = serie(meses, mapa(q('SELECT month, SUM(amount) amount FROM installments WHERE month BETWEEN ? AND ? GROUP BY month').all(...rango12)));
     return {
-      type: 'todo', limit: tope(),
-      ...serie(meses, mapa(q('SELECT month, SUM(amount) amount FROM installments WHERE month BETWEEN ? AND ? GROUP BY month').all(...rango12))),
+      type: 'todo', ...general,
+      months: general.months.map((m) => ({ ...m, limit: tope(m.month) })),
       bills: q(`SELECT b.id, b.name, SUM(e.amount) total, COUNT(*) count FROM expenses e JOIN bills b ON b.id = e.bill_id
         WHERE e.bill_month BETWEEN ? AND ? GROUP BY b.id ORDER BY total DESC`).all(...rango12),
       categories: q(`SELECT c.id, c.name, SUM(i.amount) total FROM installments i JOIN expenses e ON e.id = i.expense_id
@@ -412,16 +413,26 @@ export function crearStore(db, hoy = hoyLocal) {
   }
 
   // ---------- Tope mensual ----------
-  const tope = () => {
+  const topePorDefecto = () => {
     const v = q("SELECT value FROM settings WHERE key = 'monthly_limit'").get()?.value;
     return v ? Number(v) : null;
   };
-  /** Un solo tope para todos los meses; null lo quita. */
-  function fijarTope({ amount }) {
-    if (amount == null) q("DELETE FROM settings WHERE key = 'monthly_limit'").run();
+  const topePropio = (mes) => q('SELECT amount FROM month_limits WHERE month = ?').get(mes)?.amount ?? null;
+  const tope = (mes) => topePropio(mes) ?? topePorDefecto();
+
+  const topes = () => ({ default: topePorDefecto(), months: q('SELECT month, amount FROM month_limits ORDER BY month').all() });
+
+  /** Con month ajusta sólo ese mes; sin él, el tope por defecto. amount null lo quita. */
+  function fijarTope({ amount, month = null }) {
+    if (month != null && !esMes(month)) throw new ErrorUsuario('Mes inválido.');
+    const monto = amount == null ? null : entero(amount, 'El tope', 1, MONTO_MAX);
+    if (month != null) {
+      if (monto == null) q('DELETE FROM month_limits WHERE month = ?').run(month);
+      else q('INSERT INTO month_limits VALUES (?, ?) ON CONFLICT (month) DO UPDATE SET amount = excluded.amount').run(month, monto);
+    } else if (monto == null) q("DELETE FROM settings WHERE key = 'monthly_limit'").run();
     else {
       q(`INSERT INTO settings VALUES ('monthly_limit', ?)
-         ON CONFLICT (key) DO UPDATE SET value = excluded.value`).run(String(entero(amount, 'El tope', 1, MONTO_MAX)));
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value`).run(String(monto));
     }
   }
 
@@ -460,7 +471,7 @@ export function crearStore(db, hoy = hoyLocal) {
 
     return {
       month: mes,
-      limit: tope(),
+      limit: tope(mes), limit_own: topePropio(mes) != null,
       totals: { spent: gastado, paid: pagado, unpaid: gastado - pagado, bills_estimate: estimado },
       cards: tarjetas().map((t) => {
         const suyos = movimientos.filter((m) => m.card_id === t.id);
@@ -475,7 +486,7 @@ export function crearStore(db, hoy = hoyLocal) {
       upcoming: Array.from({ length: 6 }, (_, i) => {
         const m = sumarMeses(mes, i + 1);
         return {
-          month: m,
+          month: m, limit: tope(m),
           committed: q('SELECT COALESCE(SUM(amount),0) n FROM installments WHERE month = ?').get(m).n,
           bills_estimate: cuentasDelMes(m).filter((b) => !b.payment).reduce((s, b) => s + b.estimate, 0),
         };
@@ -487,6 +498,6 @@ export function crearStore(db, hoy = hoyLocal) {
     tarjetas, crearTarjeta, editarTarjeta, fijarCierre, borrarTarjeta, pagarTarjeta,
     categorias, crearCategoria, editarCategoria, borrarCategoria,
     cuentas, crearCuenta, editarCuenta, borrarCuenta,
-    guardarGasto, borrarGasto, marcarCuota, compras, creditos, crearCredito, editarCredito, borrarCredito, cargarHistorial, mesesPorPagar, pagarMeses, evolucion, fijarTope, resumen,
+    guardarGasto, borrarGasto, marcarCuota, compras, creditos, crearCredito, editarCredito, borrarCredito, cargarHistorial, mesesPorPagar, pagarMeses, evolucion, topes, fijarTope, resumen,
   };
 }
