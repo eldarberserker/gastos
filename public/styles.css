@@ -164,6 +164,10 @@ form { display: grid; gap: 16px; }
 .campo input[type=date] { padding: 0 8px; }
 .campo input.monto { font-size: 1.5rem; font-weight: 650; min-height: 58px; }
 .par { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.meses-pago { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 0 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.meses-pago legend { padding: 0; font-weight: 600; font-size: .9375rem; }
+.meses-pago label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.meses-pago input { width: 20px; height: 20px; flex: none; margin: 0; }
 .pista { background: var(--bg-subtle); border-radius: 10px; padding: 10px 12px; font-size: .9375rem; }
 .pista.cerca { background: var(--tint-warn); font-weight: 600; }
 .pista.cerca:not(:empty)::before { content: '●  '; color: var(--semantic-warn); }

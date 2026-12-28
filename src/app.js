@@ -51,17 +51,22 @@ export function crearApp(db, { confiarProxy = false, cookieSegura = false, hoy }
   const estaticos = cargarEstaticos();
 
   const rutas = [
-    ['GET', /^\/api\/base$/, () => ({ cards: s.tarjetas(), categories: s.categorias(), bills: s.cuentas() })],
+    ['GET', /^\/api\/base$/, () => ({ cards: s.tarjetas(), categories: s.categorias(), bills: s.cuentas(), loans: s.creditos() })],
     ['GET', /^\/api\/mes\/([\d-]+)$/, (_, mes) => s.resumen(mes)],
     ['GET', /^\/api\/evolucion$/, () => s.evolucion('todo')],
     ['GET', /^\/api\/evolucion\/(cuenta|categoria)\/(\d+)$/, (_, tipo, id) => s.evolucion(tipo, +id)],
     ['POST', /^\/api\/cuentas\/(\d+)\/historial$/, (d, id) => { s.cargarHistorial(+id, d); }],
+    ['GET', /^\/api\/cuentas\/(\d+)\/pagos$/, (_, id) => s.mesesPorPagar(+id)],
+    ['POST', /^\/api\/cuentas\/(\d+)\/pagos$/, (d, id) => { s.pagarMeses(+id, d); }],
     ['PUT', /^\/api\/tope$/, (d) => { s.fijarTope(d); }],
     ['GET', /^\/api\/compras$/, () => s.compras()],
     ['POST', /^\/api\/gastos$/, (d) => ({ id: s.guardarGasto(null, d) })],
     ['PUT', /^\/api\/gastos\/(\d+)$/, (d, id) => { s.guardarGasto(+id, d); }],
     ['DELETE', /^\/api\/gastos\/(\d+)$/, (_, id) => { s.borrarGasto(+id); }],
     ['POST', /^\/api\/cuotas\/(\d+)$/, (d, id) => { s.marcarCuota(+id, d); }],
+    ['POST', /^\/api\/creditos$/, (d) => ({ id: s.crearCredito(d) })],
+    ['PUT', /^\/api\/creditos\/(\d+)$/, (d, id) => { s.editarCredito(+id, d); }],
+    ['DELETE', /^\/api\/creditos\/(\d+)$/, (_, id) => { s.borrarCredito(+id); }],
     ['POST', /^\/api\/tarjetas$/, (d) => ({ id: s.crearTarjeta(d) })],
     ['PUT', /^\/api\/tarjetas\/(\d+)$/, (d, id) => { s.editarTarjeta(+id, d); }],
     ['DELETE', /^\/api\/tarjetas\/(\d+)$/, (_, id) => { s.borrarTarjeta(+id); }],

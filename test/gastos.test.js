@@ -160,6 +160,50 @@ test('cuentas periódicas: anual con plazo, bimestral y tarjeta fija', () => {
   assert.throws(() => s.borrarTarjeta(otra), /asociadas/);
 });
 
+test('pagar varios meses: directo, con tarjeta, y todo o nada', () => {
+  const { s, cat, card } = nuevo();
+  const cuenta = (x) => s.crearCuenta({ name: 'Revista', category_id: cat.Otros, estimate: 5000, start_month: '2026-11', ...x });
+  const a = cuenta();
+  const meses = s.mesesPorPagar(a);
+  assert.deepEqual([meses[0], meses.at(-1), meses.length], ['2026-11', '2027-12', 14]);
+  s.pagarMeses(a, { date: HOY, amount: 10000, months: ['2027-01', '2026-11', '2026-12'] });
+  assert.deepEqual(['2026-11', '2026-12', '2027-01'].map((m) => s.resumen(m).totals), [3334, 3333, 3333].map((n) => ({ spent: n, paid: n, unpaid: 0, bills_estimate: 0 })));
+  assert.equal(s.mesesPorPagar(a)[0], '2027-02');
+  assert.throws(() => s.pagarMeses(a, { date: HOY, amount: 5800, months: ['2027-02', '2027-01'] }), /No se guardó nada/);
+  assert.equal(s.resumen('2027-02').totals.spent, 0);
+  for (const d of [{ months: [] }, { months: ['2028-06'] }, { amount: 0 }, { date: 'x' }]) {
+    assert.throws(() => s.pagarMeses(a, { date: HOY, amount: 5000, months: ['2027-02'], ...d }));
+  }
+  const b = cuenta({ start_month: '2027-01', every_months: 2 });
+  assert.deepEqual(s.mesesPorPagar(b).slice(0, 2), ['2027-01', '2027-03']);
+  s.pagarMeses(b, { date: HOY, amount: 4000, months: ['2027-01', '2027-03'], card_id: card });
+  assert.equal(s.resumen('2027-01').totals.unpaid, 4000);
+  assert.equal(s.resumen('2027-03').bills.find((x) => x.id === b).payment.amount, 2000);
+});
+
+test('créditos: avance, última cuota, edición y borrado', () => {
+  const { s, cat } = nuevo();
+  const d = { name: 'Banco', category_id: cat.Otros, total: 24, paid_count: 10, amount: 1000, last_amount: 900, next_due: '2027-02-15' };
+  const id = s.crearCredito(d);
+  let [l] = s.creditos();
+  assert.deepEqual([l.paid_count, l.remaining, l.cuotas.length, l.next.number, l.next.due_date], [10, 13900, 14, 11, '2027-02-15']);
+  assert.deepEqual([l.cuotas.at(-1).number, l.cuotas.at(-1).month, l.cuotas.at(-1).amount], [24, '2028-03', 900]);
+  assert.equal(s.resumen('2027-01').totals.spent, 0);
+  const m = s.resumen('2027-02').movements[0];
+  assert.deepEqual([m.number, m.installments, m.due_date, m.paid_at], [11, 24, '2027-02-15', null]);
+  s.marcarCuota(l.next.id, { paid: true });
+  s.editarCredito(id, { ...d, amount: 1100, next_due: '2027-04-15' });
+  [l] = s.creditos();
+  assert.deepEqual([l.paid_count, l.cuotas[0].month, l.cuotas[0].amount, l.next.number, l.next.due_date, l.next.amount], [11, '2027-02', 1000, 12, '2027-04-15', 1100]);
+  assert.equal(l.cuotas.at(-1).amount, 900);
+  assert.equal(l.remaining, 12 * 1100 + 900);
+  assert.equal(s.compras().length, 0);
+  assert.throws(() => s.guardarGasto(id, { date: HOY, detail: 'x', amount: 1, category_id: cat.Otros }), /crédito/);
+  for (const x of [{ paid_count: 24 }, { total: 0 }, { amount: 0 }, { next_due: '' }]) assert.throws(() => s.crearCredito({ ...d, ...x }));
+  s.borrarCredito(id);
+  assert.equal(s.resumen('2027-03').totals.spent, 0);
+});
+
 test('migración: una base de la versión 1 conserva sus cuentas', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gastos-'));
   t.after(() => rmSync(dir, { recursive: true }));
@@ -169,10 +213,11 @@ test('migración: una base de la versión 1 conserva sus cuentas', (t) => {
     ALTER TABLE bills DROP COLUMN card_id; ALTER TABLE bills DROP COLUMN due_offset;`);
   const sql = db.prepare("SELECT sql FROM sqlite_master WHERE name='bills'").get().sql;
   assert.match(sql, /every_months/);
-  db.exec('ALTER TABLE bills DROP COLUMN every_months; PRAGMA user_version = 1');
+  db.exec('DROP TABLE loans; ALTER TABLE bills DROP COLUMN every_months; PRAGMA user_version = 1');
   db.close();
   db = abrirDb(ruta);
   const b = crearStore(db, () => HOY).cuentas()[0];
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM loans').get().n, 0);
   assert.deepEqual([b.name, b.every_months, b.due_offset, b.card_id], ['Luz', 1, 0, null]);
   db.close();
 });

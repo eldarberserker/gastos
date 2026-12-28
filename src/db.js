@@ -51,6 +51,15 @@ const MIGRACIONES = [
   `ALTER TABLE bills ADD COLUMN every_months INTEGER NOT NULL DEFAULT 1 CHECK (every_months IN (1, 2, 3, 6, 12));
    ALTER TABLE bills ADD COLUMN due_offset INTEGER NOT NULL DEFAULT 0 CHECK (due_offset BETWEEN 0 AND 11);
    ALTER TABLE bills ADD COLUMN card_id INTEGER REFERENCES cards(id);`,
+  // first_number: primera cuota registrada; las anteriores ya estaban pagadas y no suman gasto.
+  `CREATE TABLE loans (
+     expense_id INTEGER PRIMARY KEY REFERENCES expenses(id) ON DELETE CASCADE,
+     total INTEGER NOT NULL CHECK (total BETWEEN 1 AND 480),
+     first_number INTEGER NOT NULL CHECK (first_number BETWEEN 1 AND total),
+     amount INTEGER NOT NULL CHECK (amount > 0),
+     last_amount INTEGER NOT NULL CHECK (last_amount > 0),
+     due_day INTEGER NOT NULL CHECK (due_day BETWEEN 1 AND 31)
+   );`,
 ];
 
 const CATEGORIAS = [

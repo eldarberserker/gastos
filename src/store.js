@@ -176,6 +176,7 @@ export function crearStore(db, hoy = hoyLocal) {
   // ---------- Gastos ----------
   function guardarGasto(id, d) {
     const antes = id == null ? null : existe('expenses', id, 'el gasto');
+    if (antes && q('SELECT 1 FROM loans WHERE expense_id = ?').get(id)) throw new ErrorUsuario('Es la cuota de un crédito. Edítalo en Tarjetas.', 409);
     if (!esFecha(d.date)) throw new ErrorUsuario('La fecha no es válida.');
     const detail = texto(d.detail, 'el detalle', 120);
     const amount = entero(d.amount, 'El monto', 1, MONTO_MAX);
@@ -233,6 +234,66 @@ export function crearStore(db, hoy = hoyLocal) {
     q('UPDATE installments SET paid_at=? WHERE id=?').run(paid ? hoy() : null, id);
   }
 
+  // ---------- Créditos ----------
+  function creditos() {
+    return q(`SELECT l.*, e.id, e.detail name, e.category_id, c.name category FROM loans l
+      JOIN expenses e ON e.id = l.expense_id JOIN categories c ON c.id = e.category_id ORDER BY e.id`).all().map((l) => {
+      const cuotas = q('SELECT * FROM installments WHERE expense_id = ? ORDER BY number').all(l.id)
+        .map((c) => ({ ...c, due_date: fechaEnMes(c.month, l.due_day) }));
+      const faltan = cuotas.filter((c) => !c.paid_at);
+      return {
+        ...l, cuotas, paid_count: l.total - faltan.length,
+        remaining: faltan.reduce((s, c) => s + c.amount, 0), next: faltan[0] ?? null,
+      };
+    });
+  }
+
+  function datosCredito(d) {
+    existe('categories', d.category_id, 'la categoría');
+    const amount = entero(d.amount, 'El valor de la cuota', 1, MONTO_MAX);
+    if (!esFecha(d.next_due)) throw new ErrorUsuario('Falta la fecha del próximo vencimiento.');
+    return {
+      name: texto(d.name, 'el nombre del crédito', 60), amount,
+      last: d.last_amount == null ? amount : entero(d.last_amount, 'El valor de la última cuota', 1, MONTO_MAX),
+      mes: mesDe(d.next_due), dia: Number(d.next_due.slice(8)),
+    };
+  }
+
+  function crearCredito(d) {
+    const c = datosCredito(d);
+    const total = entero(d.total, 'La cantidad de cuotas', 1, 480);
+    const pagadas = entero(d.paid_count ?? 0, 'Las cuotas pagadas', 0, total - 1);
+    return transaccion(db, () => {
+      const n = total - pagadas;
+      const id = Number(q('INSERT INTO expenses (date, detail, amount, category_id) VALUES (?,?,?,?)')
+        .run(d.next_due, c.name, c.amount * (n - 1) + c.last, d.category_id).lastInsertRowid);
+      q('INSERT INTO loans VALUES (?,?,?,?,?,?)').run(id, total, pagadas + 1, c.amount, c.last, c.dia);
+      const ins = q('INSERT INTO installments (expense_id, number, month, amount) VALUES (?,?,?,?)');
+      for (let i = 0; i < n; i++) ins.run(id, pagadas + 1 + i, sumarMeses(c.mes, i), i === n - 1 ? c.last : c.amount);
+      return id;
+    });
+  }
+
+  /** Sólo cambia las cuotas sin pagar: las pagadas conservan su mes y su valor. */
+  function editarCredito(id, d) {
+    const l = q('SELECT * FROM loans WHERE expense_id = ?').get(id);
+    if (!l) throw new ErrorUsuario('No se encontró el crédito.', 404);
+    const c = datosCredito(d);
+    transaccion(db, () => {
+      const upd = q('UPDATE installments SET month = ?, amount = ? WHERE id = ?');
+      q('SELECT id, number FROM installments WHERE expense_id = ? AND paid_at IS NULL ORDER BY number').all(id)
+        .forEach((f, i) => upd.run(sumarMeses(c.mes, i), f.number === l.total ? c.last : c.amount, f.id));
+      q('UPDATE loans SET amount = ?, last_amount = ?, due_day = ? WHERE expense_id = ?').run(c.amount, c.last, c.dia, id);
+      q(`UPDATE expenses SET detail = ?2, category_id = ?3,
+        amount = (SELECT SUM(amount) FROM installments WHERE expense_id = ?1) WHERE id = ?1`).run(id, c.name, d.category_id);
+    });
+  }
+
+  function borrarCredito(id) {
+    if (!q('SELECT 1 FROM loans WHERE expense_id = ?').get(id)) throw new ErrorUsuario('No se encontró el crédito.', 404);
+    borrarGasto(id);
+  }
+
   /** Compras en más de una cuota, con su avance. */
   function compras() {
     const porGasto = new Map();
@@ -263,15 +324,45 @@ export function crearStore(db, hoy = hoyLocal) {
       if (!esMes(m) || m >= actual) throw new ErrorUsuario('Sólo se pueden cargar meses anteriores al actual.');
       entero(monto, 'El monto', 1, MONTO_MAX);
     }
+    insertarPagos(b, filas.map(([m, monto]) => ({ mes: m, monto, fecha: fechaEnMes(m, b.due_day ?? 1) })));
+  }
+
+  /** Un gasto por mes cubierto, todos o ninguno. Sin tarjeta queda pagado; con tarjeta, por facturar. */
+  function insertarPagos(b, pagos, t = null) {
     transaccion(db, () => {
-      const gasto = q(`INSERT INTO expenses (date, detail, amount, category_id, bill_id, bill_month) VALUES (?,?,?,?,?,?)`);
+      const gasto = q('INSERT INTO expenses (date, detail, amount, category_id, card_id, bill_id, bill_month) VALUES (?,?,?,?,?,?,?)');
       const cuota = q('INSERT INTO installments (expense_id, number, month, amount, paid_at) VALUES (?,1,?,?,?)');
-      for (const [m, monto] of filas) {
-        const fecha = fechaEnMes(m, b.due_day ?? 1);
-        const nuevo = unico(() => gasto.run(fecha, b.name, monto, b.category_id, id, m), 'Uno de esos meses ya tiene un pago. No se guardó nada.');
-        cuota.run(Number(nuevo.lastInsertRowid), m, monto, fecha);
+      for (const { mes, monto, fecha } of pagos) {
+        const nuevo = unico(() => gasto.run(fecha, b.name, monto, b.category_id, t?.id ?? null, b.id, mes),
+          'Uno de esos meses ya tiene un pago. No se guardó nada.');
+        cuota.run(Number(nuevo.lastInsertRowid), t ? mesFacturacion(fecha, t) : mes, monto, t ? null : fecha);
       }
     });
+  }
+
+  /** Meses con cobro y sin pago: los atrasados, el actual y hasta 12 por adelantado. */
+  function mesesPorPagar(id) {
+    const b = existe('bills', id, 'la cuenta');
+    const pagados = new Set(q('SELECT bill_month m FROM expenses WHERE bill_id = ?').all(id).map((f) => f.m));
+    const fin = sumarMeses(mesDe(hoy()), 12);
+    const meses = [];
+    for (let m = b.start_month; m <= fin; m = sumarMeses(m, b.every_months)) if (!pagados.has(m)) meses.push(m);
+    return meses;
+  }
+
+  function pagarMeses(id, d) {
+    const b = existe('bills', id, 'la cuenta');
+    if (!esFecha(d.date)) throw new ErrorUsuario('La fecha no es válida.');
+    const meses = Array.isArray(d.months) ? [...new Set(d.months)].sort() : [];
+    if (!meses.length) throw new ErrorUsuario('Elige al menos un mes.');
+    const pagables = new Set(mesesPorPagar(id));
+    if (!meses.every((m) => pagables.has(m))) {
+      throw new ErrorUsuario('Uno de esos meses ya está pagado o no le toca cobro. No se guardó nada.', 409);
+    }
+    const total = entero(d.amount, 'El monto', 1, MONTO_MAX);
+    if (total < meses.length) throw new ErrorUsuario('El monto es menor que la cantidad de meses.');
+    const partes = repartir(total, meses.length);
+    insertarPagos(b, meses.map((mes, i) => ({ mes, monto: partes[i], fecha: d.date })), d.card_id == null ? null : tarjeta(d.card_id));
   }
 
   // ---------- Evolución ----------
@@ -346,11 +437,14 @@ export function crearStore(db, hoy = hoyLocal) {
   function resumen(mes) {
     if (!esMes(mes)) throw new ErrorUsuario('Mes inválido.');
     const movimientos = q(`SELECT i.id installment_id, i.number, i.month, i.amount, i.paid_at,
-        e.id expense_id, e.date, e.detail, e.amount total, e.installments, e.category_id, e.card_id, e.bill_id,
+        e.id expense_id, e.date, e.detail, e.amount total, COALESCE(l.total, e.installments) installments,
+        e.category_id, e.card_id, e.bill_id, l.due_day loan_due_day,
         c.name category, t.name card
       FROM installments i JOIN expenses e ON e.id = i.expense_id
       JOIN categories c ON c.id = e.category_id LEFT JOIN cards t ON t.id = e.card_id
-      WHERE i.month = ? ORDER BY e.date DESC, e.id DESC`).all(mes);
+      LEFT JOIN loans l ON l.expense_id = e.id
+      WHERE i.month = ? ORDER BY e.date DESC, e.id DESC`).all(mes)
+      .map((m) => (m.loan_due_day ? { ...m, due_date: fechaEnMes(mes, m.loan_due_day) } : m));
     const sumar = (filas) => filas.reduce((s, f) => s + f.amount, 0);
     const lista = cuentasDelMes(mes);
     const gastado = sumar(movimientos);
@@ -393,6 +487,6 @@ export function crearStore(db, hoy = hoyLocal) {
     tarjetas, crearTarjeta, editarTarjeta, fijarCierre, borrarTarjeta, pagarTarjeta,
     categorias, crearCategoria, editarCategoria, borrarCategoria,
     cuentas, crearCuenta, editarCuenta, borrarCuenta,
-    guardarGasto, borrarGasto, marcarCuota, compras, cargarHistorial, evolucion, fijarTope, resumen,
+    guardarGasto, borrarGasto, marcarCuota, compras, creditos, crearCredito, editarCredito, borrarCredito, cargarHistorial, mesesPorPagar, pagarMeses, evolucion, fijarTope, resumen,
   };
 }
