@@ -1,7 +1,7 @@
 import { transaccion } from './db.js';
 import {
   esFecha, esMes, fechaEnMes, fechaVencimiento, hoyLocal, mesDe, mesFacturacion,
-  periodo, repartir, sumarMeses, tocaCobro,
+  periodo, repartir, sumarDias, sumarMeses, tocaCobro,
 } from '../public/periodos.js';
 
 export class ErrorUsuario extends Error {
@@ -217,7 +217,9 @@ export function crearStore(db, hoy = hoyLocal) {
       }
       const ins = q('INSERT INTO installments (expense_id, number, month, amount, paid_at) VALUES (?,?,?,?,?)');
       repartir(amount, n).forEach((monto, i) => {
-        const pagada = alContado ? d.date : previas.get(i + 1) ?? (!antes && i < pagadas ? hoy() : null);
+        // Lo pagado antes de anotar la compra se fecha en su mes, para no restarlo del saldo de hoy.
+        const finMes = fechaEnMes(sumarMeses(base, i), 31);
+        const pagada = alContado ? d.date : previas.get(i + 1) ?? (!antes && i < pagadas ? (finMes < hoy() ? finMes : hoy()) : null);
         ins.run(gastoId, i + 1, sumarMeses(base, i), monto, pagada);
       });
       return gastoId;
@@ -436,6 +438,89 @@ export function crearStore(db, hoy = hoyLocal) {
     }
   }
 
+  // ---------- Dinero disponible ----------
+  const sumaEntre = (sql) => (desde, hasta) => q(sql).get(desde, hasta).n;
+  const ingresado = sumaEntre('SELECT COALESCE(SUM(amount),0) n FROM incomes WHERE date BETWEEN ? AND ?');
+  const pagadoEntre = sumaEntre('SELECT COALESCE(SUM(amount),0) n FROM installments WHERE paid_at BETWEEN ? AND ?');
+  const neto = (desde, hasta) => ingresado(desde, hasta) - pagadoEntre(desde, hasta);
+
+  /** Saldo al terminar ese día: último saldo anotado más ingresos menos pagos. null si aún no hay. */
+  function saldo(fecha) {
+    const b = q('SELECT * FROM balances WHERE date <= ? ORDER BY date DESC LIMIT 1').get(fecha);
+    return b ? b.amount + neto(b.date, fecha) : null;
+  }
+
+  function fijarSaldo({ amount }) {
+    const real = entero(amount, 'El saldo', 0, MONTO_MAX);
+    q('INSERT INTO balances VALUES (?, ?) ON CONFLICT (date) DO UPDATE SET amount = excluded.amount').run(hoy(), real - neto(hoy(), hoy()));
+  }
+
+  function guardarIngreso(id, d) {
+    if (id != null) existe('incomes', id, 'el ingreso');
+    if (!esFecha(d.date)) throw new ErrorUsuario('La fecha no es válida.');
+    const v = [d.date, texto(d.detail, 'el detalle', 120), entero(d.amount, 'El monto', 1, MONTO_MAX)];
+    if (id != null) { q('UPDATE incomes SET date=?, detail=?, amount=? WHERE id=?').run(...v, id); return id; }
+    return transaccion(db, () => {
+      // Ya estaba en el saldo anotado ese día: se descuenta del inicio para no sumarlo dos veces.
+      if (d.included) q('UPDATE balances SET amount = amount - ? WHERE date = ?').run(v[2], d.date);
+      return Number(q('INSERT INTO incomes (date, detail, amount) VALUES (?,?,?)').run(...v).lastInsertRowid);
+    });
+  }
+  function borrarIngreso(id) {
+    existe('incomes', id, 'el ingreso');
+    q('DELETE FROM incomes WHERE id = ?').run(id);
+  }
+
+  /** Lo que falta pagar de un mes: cuotas facturadas y cuentas estimadas. */
+  function porPagar(mes) {
+    return q('SELECT COALESCE(SUM(amount),0) n FROM installments WHERE month = ? AND paid_at IS NULL').get(mes).n
+      + cuentasDelMes(mes).filter((b) => !b.payment).reduce((s, b) => s + b.estimate, 0);
+  }
+  /** Lo que quedó sin pagar de los meses anteriores a este. */
+  function atrasado(mes) {
+    const pagados = new Set(q('SELECT bill_id, bill_month FROM expenses WHERE bill_id IS NOT NULL').all().map((e) => `${e.bill_id} ${e.bill_month}`));
+    const cuentasAtrasadas = [];
+    for (const b of cuentas()) {
+      for (let m = b.start_month; b.active && m < mes; m = sumarMeses(m, b.every_months)) {
+        if (!pagados.has(`${b.id} ${m}`)) cuentasAtrasadas.push({ name: b.name, month: m, amount: b.estimate });
+      }
+    }
+    return {
+      amount: q('SELECT COALESCE(SUM(amount),0) n FROM installments WHERE month < ? AND paid_at IS NULL').get(mes).n
+        + cuentasAtrasadas.reduce((s, b) => s + b.amount, 0),
+      bills: cuentasAtrasadas,
+    };
+  }
+
+  /** Cómo entra y sale el dinero en un mes. Los pagos cuentan por su fecha, no por el mes facturado. */
+  function flujo(mes) {
+    const primero = q('SELECT * FROM balances ORDER BY date LIMIT 1').get();
+    if (!primero) return { kind: 'sin-saldo' };
+    const actual = mesDe(hoy());
+    if (mes < mesDe(primero.date) || mes > sumarMeses(actual, 12)) return { kind: 'fuera' };
+    const partida = mes === mesDe(primero.date);
+    const desde = partida ? primero.date : `${mes}-01`;
+    const hasta = fechaEnMes(mes, 31);
+    const base = { since: partida ? primero.date : null, income: ingresado(desde, hasta), paid: pagadoEntre(desde, hasta) };
+    const inicio = () => (partida ? primero.amount : saldo(fechaEnMes(sumarMeses(mes, -1), 31)));
+    if (mes < actual) {
+      const start = inicio();
+      const end = saldo(hasta);
+      return { kind: 'pasado', ...base, start, end, adjust: end - (start + base.income - base.paid) };
+    }
+    if (mes === actual) {
+      const now = saldo(hoy());
+      const late = atrasado(mes);
+      const pending = porPagar(mes) + late.amount;
+      const manana = sumarDias(hoy(), 1);
+      const end = now - pending + (manana <= hasta ? neto(manana, hasta) : 0);
+      return { kind: 'actual', ...base, now, pending, late, end, next_pending: porPagar(sumarMeses(mes, 1)), balance_date: q('SELECT MAX(date) d FROM balances').get().d };
+    }
+    const start = flujo(sumarMeses(mes, -1)).end;
+    const pending = porPagar(mes);
+    return { kind: 'futuro', ...base, start, pending, end: start + base.income - base.paid - pending };
+  }
+
   // ---------- Resumen del mes ----------
   function cuentasDelMes(mes) {
     const pagos = new Map(q(`SELECT e.*, t.name card FROM expenses e LEFT JOIN cards t ON t.id = e.card_id
@@ -472,6 +557,8 @@ export function crearStore(db, hoy = hoyLocal) {
     return {
       month: mes,
       limit: tope(mes), limit_own: topePropio(mes) != null,
+      cash: flujo(mes),
+      incomes: q('SELECT * FROM incomes WHERE date BETWEEN ? AND ? ORDER BY date DESC, id DESC').all(`${mes}-01`, fechaEnMes(mes, 31)),
       totals: { spent: gastado, paid: pagado, unpaid: gastado - pagado, bills_estimate: estimado },
       cards: tarjetas().map((t) => {
         const suyos = movimientos.filter((m) => m.card_id === t.id);
@@ -498,6 +585,6 @@ export function crearStore(db, hoy = hoyLocal) {
     tarjetas, crearTarjeta, editarTarjeta, fijarCierre, borrarTarjeta, pagarTarjeta,
     categorias, crearCategoria, editarCategoria, borrarCategoria,
     cuentas, crearCuenta, editarCuenta, borrarCuenta,
-    guardarGasto, borrarGasto, marcarCuota, compras, creditos, crearCredito, editarCredito, borrarCredito, cargarHistorial, mesesPorPagar, pagarMeses, evolucion, topes, fijarTope, resumen,
+    guardarGasto, borrarGasto, marcarCuota, compras, creditos, crearCredito, editarCredito, borrarCredito, cargarHistorial, mesesPorPagar, pagarMeses, evolucion, fijarSaldo, guardarIngreso, borrarIngreso, topes, fijarTope, resumen,
   };
 }

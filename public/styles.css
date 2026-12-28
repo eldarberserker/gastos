@@ -76,6 +76,14 @@ button { cursor: pointer; }
 .partes dd { margin: 0; font-weight: 650; }
 dl { margin: 0; }
 
+.dinero p { margin: 12px 0 0; }
+.dinero p:first-child { margin: 0; }
+.dinero + .panel { margin-top: 12px; }
+.dinero .partes:first-child { margin-top: 0; }
+.dinero .botones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.aviso-dinero { font-weight: 600; color: var(--semantic-neg); }
+.ingreso { color: var(--semantic-pos); }
+
 /* Tope */
 .tope { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
 .tope .cuerpo { flex: 1 1 220px; }

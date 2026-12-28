@@ -217,6 +217,49 @@ test('créditos: avance, última cuota, edición y borrado', () => {
   assert.equal(s.resumen('2027-03').totals.spent, 0);
 });
 
+test('dinero disponible: saldo, ingresos, traspaso y corrección', () => {
+  const db = abrirDb(':memory:');
+  let hoy = '2026-12-28';
+  const s = crearStore(db, () => hoy);
+  const cat = s.categorias()[0].id;
+  const card = s.crearTarjeta({ name: 'Visa', closing_day: 20 });
+  const luz = s.crearCuenta({ name: 'Luz', category_id: cat, estimate: 40000, start_month: '2026-12' });
+  const gasto = (date, amount, x = {}) => s.guardarGasto(null, { date, detail: 'x', amount, category_id: cat, ...x });
+  const caja = (m) => s.resumen(m).cash;
+  assert.equal(caja('2026-12').kind, 'sin-saldo');
+  gasto('2026-12-28', 10000);
+  s.fijarSaldo({ amount: 500000 });
+  assert.equal(caja('2026-12').now, 500000);
+  s.guardarIngreso(null, { date: hoy, detail: 'Sueldo', amount: 900000, included: true });
+  assert.equal(caja('2026-12').now, 500000);
+  gasto('2026-12-28', 5000);
+  gasto('2026-12-28', 70000, { card_id: card });
+  let c = caja('2026-12');
+  assert.deepEqual([c.now, c.pending, c.end, c.next_pending], [495000, 40000, 455000, 110000]);
+  assert.deepEqual([caja('2027-01').start, caja('2027-01').end, caja('2026-11').kind], [455000, 345000, 'fuera']);
+
+  hoy = '2027-01-05';
+  c = caja('2026-12');
+  assert.deepEqual([c.kind, c.end, c.adjust, c.start + c.income - c.paid], ['pasado', 495000, 0, 495000]);
+  c = caja('2027-01');
+  assert.deepEqual([c.now, c.late.amount, c.late.bills[0].name, c.pending], [495000, 40000, 'Luz', 150000]);
+  gasto('2027-01-05', 38000, { bill_id: luz, bill_month: '2026-12' });
+  s.pagarTarjeta(card, { month: '2027-01', paid: true });
+  assert.equal(caja('2027-01').now, 387000);
+  const id = s.guardarIngreso(null, { date: '2027-01-20', detail: 'Bono', amount: 1000 });
+  assert.deepEqual([caja('2027-01').now, caja('2027-01').end], [387000, 348000]);
+  s.borrarIngreso(id);
+  s.fijarSaldo({ amount: 380000 });
+  assert.deepEqual([caja('2027-01').now, caja('2026-12').end], [380000, 495000]);
+  hoy = '2027-02-01';
+  assert.deepEqual([caja('2027-01').end, caja('2027-01').adjust, caja('2027-02').now], [380000, -7000, 380000]);
+  // Una compra antigua con cuotas ya pagadas no cambia el saldo de hoy.
+  gasto('2026-10-10', 60000, { card_id: card, installments: 6, paid_count: 2 });
+  assert.equal(caja('2027-02').now, 380000);
+  assert.throws(() => s.guardarIngreso(null, { date: hoy, detail: '', amount: 1 }), /detalle/);
+  assert.throws(() => s.fijarSaldo({ amount: -1 }), /saldo/);
+});
+
 test('migración: una base de la versión 1 conserva sus cuentas', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gastos-'));
   t.after(() => rmSync(dir, { recursive: true }));
@@ -227,7 +270,7 @@ test('migración: una base de la versión 1 conserva sus cuentas', (t) => {
   const sql = db.prepare("SELECT sql FROM sqlite_master WHERE name='bills'").get().sql;
   assert.match(sql, /every_months/);
   db.exec("INSERT INTO settings VALUES ('monthly_limit', '500000')");
-  db.exec('DROP TABLE month_limits; DROP TABLE loans; ALTER TABLE bills DROP COLUMN every_months; PRAGMA user_version = 1');
+  db.exec('DROP TABLE incomes; DROP TABLE balances; DROP TABLE month_limits; DROP TABLE loans; ALTER TABLE bills DROP COLUMN every_months; PRAGMA user_version = 1');
   db.close();
   db = abrirDb(ruta);
   const b = crearStore(db, () => HOY).cuentas()[0];

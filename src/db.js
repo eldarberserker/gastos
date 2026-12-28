@@ -62,6 +62,12 @@ const MIGRACIONES = [
    );`,
   // Sólo los meses con tope propio; los demás usan settings.monthly_limit.
   'CREATE TABLE month_limits (month TEXT PRIMARY KEY, amount INTEGER NOT NULL CHECK (amount > 0));',
+  // balances: saldo al empezar ese día; puede ser negativo al descontar lo registrado el mismo día.
+  `CREATE TABLE incomes (
+     id INTEGER PRIMARY KEY, date TEXT NOT NULL, detail TEXT NOT NULL, amount INTEGER NOT NULL CHECK (amount > 0)
+   );
+   CREATE INDEX incomes_date ON incomes(date);
+   CREATE TABLE balances (date TEXT PRIMARY KEY, amount INTEGER NOT NULL);`,
 ];
 
 const CATEGORIAS = [

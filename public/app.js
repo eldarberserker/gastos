@@ -138,6 +138,7 @@ function vistaMes(r) {
         [['Pagado', t.paid], ['Por pagar', t.unpaid], ['Cuentas por llegar (estimado)', t.bills_estimate], ['Total proyectado', t.spent + t.bills_estimate]]
           .map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', { class: 'num' }, plata(v))))),
       bloqueTope(t.spent + t.bills_estimate, r)),
+    seccionDinero(r),
     h('div', { class: 'columnas' },
       h('div', {},
         seccion('Tarjetas', null, r.cards.length ? lista(r.cards.map((c) => filaTarjeta(c, hoy)))
@@ -155,6 +156,47 @@ function vistaMes(r) {
           h('span', { class: 'cuerpo' }, mayus(mesLargo(u.month)), avisoCorto(u.committed + u.bills_estimate, u.limit)),
           h('span', { class: 'lado num' }, plata(u.committed), u.bills_estimate > 0 && h('div', { class: 'suave' }, `+ ${plata(u.bills_estimate)} en cuentas`)))))))),
   ];
+}
+
+const conSigno = (n) => (n < 0 ? `-${plata(-n)}` : plata(n));
+
+/** Con cuánto se cuenta, qué falta pagar y cuánto pasa al mes siguiente. */
+function seccionDinero(r) {
+  const c = r.cash;
+  const este = mesLargo(r.month).split(' ')[0];
+  const otro = (n) => mesLargo(sumarMeses(r.month, n)).split(' ')[0];
+  if (c.kind === 'sin-saldo') {
+    return seccion('Dinero disponible', null, vacio('Anota cuánto tienes en la cuenta. Desde ahí la app suma tus ingresos, resta lo que pagas y te dice cuánto pasa al próximo mes.',
+      boton('Anotar mi saldo', () => formSaldo(c))));
+  }
+  const ingresos = r.incomes.map((i) => h('button', { type: 'button', class: 'fila', onclick: () => formIngreso(r, i) },
+    h('span', { class: 'cuerpo' }, h('b', {}, i.detail), h('span', { class: 'suave' }, dia(i.date), c.since && i.date < c.since && ', ya incluido en el saldo')),
+    h('span', { class: 'lado num ingreso' }, `+${plata(i.amount)}`)));
+  const anotar = boton('Anotar ingreso', () => formIngreso(r));
+  if (c.kind === 'fuera') return ingresos.length > 0 && seccion('Ingresos', anotar, lista(ingresos));
+  const partes = (filas) => h('dl', { class: 'partes' }, filas.filter(Boolean).map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', { class: 'num' }, v))));
+  const inicio = c.since ? `Saldo al partir el ${dia(c.since)}` : `Pasó de ${otro(-1)}`;
+  let cuerpo;
+  if (c.kind === 'actual') {
+    const queda = c.end - c.next_pending;
+    cuerpo = [
+      h('p', { class: 'suave' }, 'Tienes ahora'), h('strong', { class: 'num' }, conSigno(c.now)),
+      partes([['Falta pagar, con cuentas estimadas', plata(c.pending)], [`Pasa a ${otro(1)}`, conSigno(c.end)]]),
+      c.end < 0 && h('p', { class: 'aviso-dinero' }, `▲ Te faltan ${plata(-c.end)} para pagar todo lo de ${este}.`),
+      c.late.amount > 0 && h('p', { class: 'suave' }, `Incluye ${plata(c.late.amount)} atrasados${c.late.bills.length ? `. Cuentas: ${c.late.bills.map((b) => `${b.name} (${mesCorto(b.month)})`).join(', ')}` : ''}.`),
+      c.next_pending > 0 && h('p', {}, `Para ${otro(1)} ya tienes ${plata(c.next_pending)} entre tarjetas, cuotas y cuentas. Sin contar el próximo sueldo, ${queda < 0 ? `te faltarían ${plata(-queda)}` : `te quedarían ${plata(queda)}`}.`),
+      h('div', { class: 'botones' }, anotar, boton('Corregir saldo', () => formSaldo(c))),
+    ];
+  } else if (c.kind === 'pasado') {
+    cuerpo = [partes([[inicio, conSigno(c.start)], ['Ingresos', plata(c.income)], ['Pagado', plata(c.paid)],
+      c.adjust !== 0 && ['Ajuste de saldo', `${c.adjust > 0 ? '+' : ''}${conSigno(c.adjust)}`], [`Pasó a ${otro(1)}`, conSigno(c.end)]]),
+    h('p', { class: 'suave' }, 'Cuenta lo pagado en este mes, aunque sea de otro.'), h('div', { class: 'botones' }, anotar)];
+  } else {
+    cuerpo = [partes([[`Pasa de ${otro(-1)}`, conSigno(c.start)], ['Ingresos anotados', plata(c.income)], ['Falta pagar', plata(c.pending)],
+      [c.end < 0 ? 'Te faltarían' : 'Te quedarían', plata(Math.abs(c.end))]]),
+    h('p', { class: 'suave' }, 'Es una estimación. Sube cuando anotes el sueldo de este mes.'), h('div', { class: 'botones' }, anotar)];
+  }
+  return seccion('Dinero disponible', null, h('div', { class: 'panel total dinero' }, cuerpo), ingresos.length > 0 && lista(ingresos));
 }
 
 /** Compara el total proyectado (gastos más cuentas por llegar) con el tope. */
@@ -553,6 +595,45 @@ function formGasto(g = {}) {
   });
   for (const c of [monto, fecha, medio, cuotas, modo]) c.addEventListener('input', actualizar);
   actualizar();
+}
+
+function formSaldo(c) {
+  const monto = inputMonto(c.now > 0 ? c.now : null, 'monto');
+  abrirForm({
+    titulo: c.kind === 'sin-saldo' ? 'Anotar mi saldo' : 'Corregir saldo',
+    cuerpo: [campo('¿Cuánto tienes ahora en la cuenta?', monto),
+      h('p', { class: 'pista' }, 'Antes marca como pagado lo que ya pagaste, para no restarlo de nuevo. Escribe el saldo real, con el sueldo incluido si ya llegó.')],
+    listo: 'Saldo guardado',
+    guardar: () => {
+      if (!soloDigitos(monto.value)) throw new Error('Escribe el saldo. Si no te queda nada, pon 0.');
+      return api('PUT', 'saldo', { amount: leerMonto(monto) });
+    },
+  });
+}
+
+function formIngreso(r, i) {
+  const c = r.cash;
+  const hoy = hoyLocal();
+  const monto = inputMonto(i?.amount, 'monto');
+  const detalle = h('input', { value: i?.detail ?? 'Sueldo', maxlength: 120, required: true, autocomplete: 'off' });
+  const fecha = h('input', { type: 'date', value: i?.date ?? (r.month === mesDe(hoy) ? hoy : `${r.month}-01`), required: true });
+  const incluido = opciones('', [['', 'Elige una'], ['no', 'No, se suma al saldo'], ['si', 'Sí, ya estaba incluido']]);
+  const pregunta = campo('¿Ya estaba en el saldo que anotaste ese día?', incluido);
+  const mismoDia = () => !i && !!c.balance_date && fecha.value === c.balance_date;
+  const alCambiar = () => { pregunta.hidden = !mismoDia(); incluido.required = mismoDia(); };
+  fecha.addEventListener('input', alCambiar);
+  alCambiar();
+  abrirForm({
+    titulo: i ? 'Editar ingreso' : 'Anotar ingreso',
+    cuerpo: [campo('Monto', monto), campo('Detalle', detalle), campo('Fecha en que lo recibiste', fecha), pregunta],
+    listo: 'Ingreso guardado',
+    guardar: () => {
+      if (!leerMonto(monto)) { monto.focus(); throw new Error('Escribe el monto.'); }
+      const datos = { date: fecha.value, detail: detalle.value, amount: leerMonto(monto) };
+      return i ? api('PUT', `ingresos/${i.id}`, datos) : api('POST', 'ingresos', { ...datos, included: mismoDia() && incluido.value === 'si' });
+    },
+    borrar: i && (() => api('DELETE', `ingresos/${i.id}`)),
+  });
 }
 
 /** Tope por defecto o de un mes. Sin `elegido`, parte en el por defecto. */
