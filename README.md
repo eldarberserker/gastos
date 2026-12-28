@@ -43,10 +43,24 @@ openspec validate --all --strict   # revisa specs y cambios
 
 ## Publicarla en tu servidor
 
-1. Copia el proyecto a `/srv/gastos`, sin `data/` ni `respaldos/`. Crea un usuario `gastos` y las carpetas `data/` y `respaldos/`, que le pertenezcan.
-2. Crea la contraseña como ese usuario: `cd /srv/gastos && sudo -u gastos node scripts/clave.js`.
-3. Instala `deploy/gastos.service` y actívalo con `systemctl enable --now gastos`.
-4. Configura tu subdominio con HTTPS usando `deploy/nginx.conf` o `deploy/apache.conf`.
+Necesitas Node 22.13 o superior, un subdominio con HTTPS y un proxy como Apache o nginx.
+
+1. Copia el proyecto al servidor, sin `data/` ni `respaldos/`. Crea ahí esas dos carpetas, con acceso sólo para el usuario que ejecuta la app.
+2. Crea la contraseña: `npm run clave`.
+3. Crea un servicio que ejecute `node server.js` desde la carpeta del proyecto y arranque con el sistema, con `DETRAS_DE_PROXY=1`. En systemd, `ExecStart` necesita la ruta completa de Node.
+4. Configura el proxy del subdominio hacia `http://127.0.0.1:4080/`. Debe permitir `PUT` y `DELETE`, y enviar la IP del visitante en `X-Forwarded-For`; Apache lo hace solo con `mod_proxy_http`.
+5. Programa `npm run respaldo` una vez al día.
+
+| Variable | Por defecto | Para qué |
+|---|---|---|
+| `PORT` | `4080` | Puerto local |
+| `HOST` | `127.0.0.1` | Dirección donde escucha |
+| `DB_PATH` | `./data/gastos.db` | Base de datos |
+| `RESPALDOS` | `./respaldos` | Carpeta de respaldos |
+| `TZ` | `America/Santiago` | Zona horaria |
+| `DETRAS_DE_PROXY` | sin activar | `1` cuando hay un proxy con HTTPS delante |
+
+Guarda la configuración de tu servidor en `deploy/`: git ignora esa carpeta.
 
 La app sólo escucha en `127.0.0.1`: se llega a ella por el proxy. `DETRAS_DE_PROXY=1` marca la cookie como segura (exige HTTPS) y usa la IP real para limitar intentos de ingreso. No lo actives sin un proxy delante.
 
