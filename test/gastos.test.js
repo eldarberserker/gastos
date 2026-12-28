@@ -1,0 +1,181 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { abrirDb } from '../src/db.js';
+import { crearApp } from '../src/app.js';
+import { crearStore } from '../src/store.js';
+import { fechaVencimiento, mesFacturacion, periodo, repartir, sumarMeses, esFecha, nivelTope } from '../public/periodos.js';
+
+const HOY = '2026-12-28';
+const nuevo = (hoy = HOY) => {
+  const s = crearStore(abrirDb(':memory:'), () => hoy);
+  const cat = Object.fromEntries(s.categorias().map((c) => [c.name, c.id]));
+  const card = s.crearTarjeta({ name: 'Visa Signature', closing_day: 25, due_day: 10 });
+  const gasto = (d) => s.guardarGasto(null, { date: HOY, detail: 'x', amount: 1000, category_id: cat.Otros, ...d });
+  return { s, cat, card, gasto };
+};
+
+test('el día de facturación entra en el mes y el siguiente pasa al próximo', () => {
+  const t = { closing_day: 25 };
+  assert.equal(mesFacturacion('2026-12-25', t), '2026-12');
+  assert.equal(mesFacturacion('2026-12-26', t), '2027-01');
+  assert.deepEqual(periodo(t, '2027-01'), { desde: '2026-12-26', hasta: '2027-01-25' });
+});
+
+test('cierre 31 en meses cortos y bisiestos', () => {
+  const t = { closing_day: 31 };
+  assert.equal(mesFacturacion('2027-02-28', t), '2027-02');
+  assert.deepEqual(periodo(t, '2027-02'), { desde: '2027-02-01', hasta: '2027-02-28' });
+  assert.equal(periodo({ closing_day: 30 }, '2028-02').hasta, '2028-02-29');
+  assert.equal(mesFacturacion('2027-01-31', { closing_day: 30 }), '2027-02');
+});
+
+test('vencimiento, suma de meses, fechas y reparto', () => {
+  assert.equal(fechaVencimiento({ closing_day: 25, due_day: 10 }, '2026-12'), '2027-01-10');
+  assert.equal(fechaVencimiento({ closing_day: 5, due_day: 20 }, '2026-12'), '2026-12-20');
+  assert.equal(sumarMeses('2026-01', -1), '2025-12');
+  assert.equal(esFecha('2026-02-30'), false);
+  assert.deepEqual(repartir(100, 3), [34, 33, 33]);
+});
+
+test('una compra en cuotas se reparte desde el mes facturado', () => {
+  const { s, card, gasto } = nuevo();
+  gasto({ date: '2026-12-26', amount: 100000, card_id: card, installments: 3, paid_count: 1 });
+  assert.equal(s.resumen('2026-12').totals.spent, 0);
+  assert.deepEqual(['2027-01', '2027-02', '2027-03', '2027-04'].map((m) => s.resumen(m).totals.spent), [33334, 33333, 33333, 0]);
+  const [c] = s.compras();
+  assert.equal(c.paid_count, 1);
+  assert.equal(c.remaining, 66666);
+});
+
+test('contado queda pagado; tarjeta queda por pagar hasta pagar el estado', () => {
+  const { s, card, gasto } = nuevo();
+  gasto({ date: '2026-12-10', amount: 5000 });
+  gasto({ date: '2026-12-10', amount: 7000, card_id: card });
+  assert.deepEqual(s.resumen('2026-12').totals, { spent: 12000, paid: 5000, unpaid: 7000, bills_estimate: 0 });
+  s.pagarTarjeta(card, { month: '2026-12', paid: true });
+  assert.equal(s.resumen('2026-12').totals.unpaid, 0);
+});
+
+test('editar conserva cuotas pagadas, y pasar de contado a tarjeta no', () => {
+  const { s, cat, card, gasto } = nuevo();
+  const id = gasto({ amount: 6000, card_id: card, installments: 3, paid_count: 2 });
+  const base = { date: HOY, detail: 'y', category_id: cat.Otros, card_id: card };
+  s.guardarGasto(id, { ...base, amount: 9000, installments: 3 });
+  assert.equal(s.compras()[0].paid_count, 2);
+  const id2 = gasto({ date: '2026-12-01' });
+  s.guardarGasto(id2, { ...base, date: '2026-12-01', amount: 1000 });
+  assert.equal(s.resumen('2026-12').totals.unpaid, 1000);
+});
+
+test('cambiar el día de facturación no reescribe meses anteriores', () => {
+  const { s, card, gasto } = nuevo();
+  gasto({ date: '2026-10-22', amount: 100, card_id: card });
+  gasto({ date: '2026-12-22', amount: 200, card_id: card });
+  s.editarTarjeta(card, { name: 'Visa', closing_day: 20, due_day: 10 });
+  assert.equal(s.resumen('2026-10').totals.spent, 100);
+  assert.equal(s.resumen('2026-12').totals.spent, 0);
+  assert.equal(s.resumen('2027-01').totals.spent, 200);
+});
+
+test('una fecha de facturación especial afecta sólo a su mes', () => {
+  const { s, card, gasto } = nuevo();
+  gasto({ date: '2026-12-27', amount: 300, card_id: card });
+  s.fijarCierre(card, { month: '2026-12', day: 28 });
+  assert.equal(s.resumen('2026-12').totals.spent, 300);
+  s.fijarCierre(card, { month: '2026-12', day: null });
+  assert.equal(s.resumen('2027-01').totals.spent, 300);
+});
+
+test('cuentas: pendiente, pagada una sola vez, y el mes que cubre', () => {
+  const { s, cat, gasto } = nuevo();
+  const luz = s.crearCuenta({ name: 'Luz', category_id: cat.Luz, due_day: 31, estimate: 40000 });
+  assert.equal(s.resumen('2026-11').bills.length, 0);
+  assert.equal(s.resumen('2026-12').totals.bills_estimate, 40000);
+  const pago = { date: '2027-01-02', amount: 41000, bill_id: luz, bill_month: '2026-12' };
+  gasto(pago);
+  const r = s.resumen('2026-12');
+  assert.equal(r.totals.spent, 41000);
+  assert.equal(r.totals.bills_estimate, 0);
+  assert.throws(() => gasto(pago), /ya está pagada/);
+  assert.throws(() => s.borrarCuenta(luz), /Archívala/);
+});
+
+test('tope mensual: niveles, guardar y quitar', () => {
+  assert.deepEqual([[799, 1000], [800, 1000], [1000, 1000], [1001, 1000], [5, null]].map((a) => nivelTope(...a)),
+    ['bien', 'cerca', 'cerca', 'pasado', null]);
+  const { s } = nuevo();
+  assert.equal(s.resumen('2026-12').limit, null);
+  s.fijarTope({ amount: 500000 });
+  s.fijarTope({ amount: 600000 });
+  assert.equal(s.resumen('2027-03').limit, 600000);
+  assert.throws(() => s.fijarTope({ amount: 0 }), /El tope/);
+  s.fijarTope({ amount: null });
+  assert.equal(s.resumen('2026-12').limit, null);
+});
+
+test('evolución: una cuenta usa el mes que cubre, y el total el facturado', () => {
+  const { s, cat, card, gasto } = nuevo();
+  const luz = s.crearCuenta({ name: 'Luz', category_id: cat.Luz, due_day: 31, estimate: 0 });
+  gasto({ date: '2026-12-27', amount: 50000, category_id: cat.Luz, card_id: card, bill_id: luz, bill_month: '2026-12' });
+  const e = s.evolucion('cuenta', luz);
+  assert.equal(e.months.length, 12);
+  assert.deepEqual([e.months[0].month, e.months[11]], ['2026-01', { month: '2026-12', amount: 50000 }]);
+  assert.equal(e.average, null);
+  assert.equal(s.evolucion('todo').total, 0);
+  assert.throws(() => s.evolucion('cuenta', 99), /No se encontró/);
+});
+
+test('historial: promedio sin mes actual ni vacíos, y todo o nada', () => {
+  const { s, cat, gasto } = nuevo();
+  const luz = s.crearCuenta({ name: 'Luz', category_id: cat.Luz, due_day: 31, estimate: 0 });
+  s.cargarHistorial(luz, { months: { '2026-02': 30000, '2026-07': 60000 } });
+  gasto({ amount: 99000, category_id: cat.Luz, bill_id: luz, bill_month: '2026-12' });
+  const e = s.evolucion('cuenta', luz);
+  assert.equal(e.average, 45000);
+  assert.equal(e.total, 189000);
+  assert.deepEqual(e.highest, { month: '2026-12', amount: 99000 });
+  assert.equal(e.months[0].amount, null);
+  assert.equal(s.resumen('2026-02').totals.unpaid, 0);
+  assert.equal(s.evolucion('categoria', cat.Luz).total, 189000);
+  assert.throws(() => s.cargarHistorial(luz, { months: { '2026-03': 1, '2026-07': 2 } }), /ya tiene un pago/);
+  assert.equal(s.evolucion('cuenta', luz).months[2].amount, null);
+  for (const months of [{ '2026-12': 5 }, { '2027-01': 5 }, { '2026-03': 0 }, {}, null]) assert.throws(() => s.cargarHistorial(luz, { months }));
+});
+
+test('rechaza datos inválidos', () => {
+  const { gasto } = nuevo();
+  for (const d of [{ amount: 0 }, { amount: 1.5 }, { amount: '100' }, { date: '2026-02-30' }, { detail: ' ' }, { installments: 73 }, { card_id: 99 }]) {
+    assert.throws(() => gasto(d), { name: 'Error' }, JSON.stringify(d));
+  }
+});
+
+test('API: exige sesión, limita intentos y no expone archivos', async (t) => {
+  const { server, auth } = crearApp(abrirDb(':memory:'), { confiarProxy: true, cookieSegura: true });
+  await auth.fijarClave('clave-de-prueba-123');
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const entrar = (password, ip = '1.1.1.1') => fetch(`${url}/api/sesion`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `9.9.9.9, ${ip}` }, body: JSON.stringify({ password }),
+  });
+  for (const r of ['/api/base', '/api/mes/2026-12', '/api/compras', '/api/evolucion', '/api/evolucion/cuenta/1']) assert.equal((await fetch(url + r)).status, 401);
+  assert.equal((await fetch(`${url}/..%2fpackage.json`)).status, 404);
+  assert.equal((await fetch(`${url}/`)).status, 200);
+
+  const ok = await entrar('clave-de-prueba-123');
+  const galleta = ok.headers.get('set-cookie');
+  assert.match(galleta, /HttpOnly; SameSite=Strict.*Secure/);
+  const cookie = galleta.split(';')[0];
+  assert.equal((await fetch(`${url}/api/base`, { headers: { cookie } })).status, 200);
+  const ajeno = await fetch(`${url}/api/categorias`, {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' }, body: '{"name":"z"}',
+  });
+  assert.equal(ajeno.status, 403);
+  await fetch(`${url}/api/sesion`, { method: 'DELETE', headers: { cookie } });
+  assert.equal((await fetch(`${url}/api/base`, { headers: { cookie } })).status, 401);
+
+  const estados = (await Promise.all(Array.from({ length: 8 }, () => entrar('mala', '2.2.2.2')))).map((r) => r.status);
+  assert.equal(estados.filter((x) => x === 401).length, 5);
+  assert.equal((await entrar('clave-de-prueba-123', '2.2.2.2')).status, 429);
+  assert.equal((await entrar('clave-de-prueba-123', '3.3.3.3')).status, 200);
+});

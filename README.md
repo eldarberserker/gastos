@@ -1,0 +1,60 @@
+# Gastos
+
+Control personal de gastos mensuales, tarjetas de crédito, cuotas y cuentas. Node 22.13 o superior y SQLite; sin dependencias que instalar.
+
+## Usarla en este computador
+
+```bash
+npm run clave    # crea la contraseña (una vez)
+npm start        # http://127.0.0.1:4080
+```
+
+`npm run demo` abre en el puerto 4100 una copia con datos inventados que no toca tu base. `npm test` corre las pruebas.
+
+## Reglas de cálculo
+
+- **Tarjeta:** lo comprado hasta el día de facturación, inclusive, cuenta en ese mes. Desde el día siguiente, en el próximo.
+- **Cuotas:** la primera cae en el mes facturado y el resto en los siguientes. Si la división no es exacta, los pesos sobrantes van en las primeras.
+- **Meses cortos:** un cierre el día 31 pasa al último día del mes.
+- **Fecha corrida por el banco:** Tarjetas → «Cambiar fecha de un mes». Sus compras se reubican solas.
+- **Cambio del día habitual:** rige desde el mes actual; los anteriores no se mueven.
+- **Efectivo o débito:** cuenta en el mes de la fecha y queda pagado.
+- **Cuentas mensuales:** pagadas directo cuentan en el mes que cubren, aunque pagues unos días después. Pagadas con tarjeta, en el mes que factura la tarjeta.
+- **Tope mensual:** es uno solo para todos los meses y se compara con lo gastado más las cuentas por llegar. Avisa desde el 80%. Al anotar una compra en cuotas, el aviso revisa el mes de la primera; los siguientes se ven en «Próximos meses».
+- **Resumen de 12 meses:** el total y las categorías usan el mes facturado; una cuenta usa el mes que cubre cada pago. El promedio omite el mes en curso y los meses sin registro.
+
+## Desarrollo con OpenSpec
+
+Las reglas de la app están en `openspec/specs/` y cada cambio se propone en `openspec/changes/`. Requiere el comando `openspec` (`npm install -g @fission-ai/openspec`).
+
+Skills disponibles en Claude Code y en GitHub Copilot para VS Code: `/openspec-explore`, `/openspec-propose`, `/openspec-apply-change`, `/openspec-update-change`, `/openspec-sync-specs` y `/openspec-archive-change`.
+
+```bash
+openspec list                      # cambios en curso
+openspec validate --all --strict   # revisa specs y cambios
+```
+
+## Publicarla en tu servidor
+
+1. Copia el proyecto a `/srv/gastos`, sin `data/` ni `respaldos/`. Crea un usuario `gastos` y las carpetas `data/` y `respaldos/`, que le pertenezcan.
+2. Crea la contraseña como ese usuario: `cd /srv/gastos && sudo -u gastos node scripts/clave.js`.
+3. Instala `deploy/gastos.service` y actívalo con `systemctl enable --now gastos`.
+4. Configura tu subdominio con HTTPS usando `deploy/nginx.conf` o `deploy/apache.conf`.
+
+La app sólo escucha en `127.0.0.1`: se llega a ella por el proxy. `DETRAS_DE_PROXY=1` marca la cookie como segura (exige HTTPS) y usa la IP real para limitar intentos de ingreso. No lo actives sin un proxy delante.
+
+**Android:** abre el sitio en Chrome → menú → «Instalar app». Requiere HTTPS y conexión al servidor.
+
+## Respaldos
+
+`npm run respaldo` crea una copia en `respaldos/` y conserva las últimas 30. Prográmalo a diario y guarda copias en otro equipo: contienen tus datos sin cifrar. Para restaurar, detén la app, borra `data/gastos.db-wal` y `data/gastos.db-shm`, y reemplaza `data/gastos.db` por la copia.
+
+## Variables
+
+| Variable | Por defecto |
+|---|---|
+| `PORT` / `HOST` | `4080` / `127.0.0.1` |
+| `DB_PATH` | `./data/gastos.db` |
+| `RESPALDOS` | `./respaldos` |
+| `TZ` | `America/Santiago` |
+| `DETRAS_DE_PROXY` | sin activar |
