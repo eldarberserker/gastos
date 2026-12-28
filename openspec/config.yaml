@@ -12,6 +12,9 @@ context: |
   public/periodos.js (fechas y facturación, compartido con el navegador), public/app.js (vistas).
   Regla central: lo comprado hasta el día de facturación, inclusive, cuenta en ese mes; lo posterior, en el siguiente.
   Los datos del usuario se insertan en la página como texto, nunca como HTML. /api nunca se guarda en caché.
+  Colores: sólo los tokens de public/styles.css (paleta Obsidian & Sage), siempre con var(--...). Sin azules ni hex
+  en componentes. Texto en --text-primary o --text-muted; los semánticos van con signo o ícono. En gráficos,
+  primero --accent, --text-muted y --semantic-warn. Cifras con tabular-nums.
   Pruebas: npm test. Demo con datos inventados: npm run demo (puerto 4100).
 githubCopilot:
   cloudAgent: false

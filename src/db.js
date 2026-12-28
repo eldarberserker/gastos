@@ -46,6 +46,13 @@ CREATE TABLE installments (
 CREATE INDEX installments_month ON installments(month);
 `;
 
+// Cada entrada lleva la base a la versión siguiente. No se editan: se agregan nuevas al final.
+const MIGRACIONES = [
+  `ALTER TABLE bills ADD COLUMN every_months INTEGER NOT NULL DEFAULT 1 CHECK (every_months IN (1, 2, 3, 6, 12));
+   ALTER TABLE bills ADD COLUMN due_offset INTEGER NOT NULL DEFAULT 0 CHECK (due_offset BETWEEN 0 AND 11);
+   ALTER TABLE bills ADD COLUMN card_id INTEGER REFERENCES cards(id);`,
+];
+
 const CATEGORIAS = [
   'Luz', 'Internet', 'Gas', 'Agua', 'Teléfono móvil', 'Autopista', 'Tag',
   'Supermercado', 'Compras', 'Otros',
@@ -56,13 +63,17 @@ export function abrirDb(ruta) {
   const db = new DatabaseSync(ruta);
   if (ruta !== ':memory:') chmodSync(ruta, 0o600);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-  if (db.prepare('PRAGMA user_version').get().user_version === 0) {
+  const version = () => db.prepare('PRAGMA user_version').get().user_version;
+  if (version() === 0) {
     transaccion(db, () => {
       db.exec(ESQUEMA);
       const ins = db.prepare('INSERT INTO categories (name) VALUES (?)');
       CATEGORIAS.forEach((c) => ins.run(c));
       db.exec('PRAGMA user_version = 1');
     });
+  }
+  for (let v = version(); v <= MIGRACIONES.length; v++) {
+    transaccion(db, () => db.exec(`${MIGRACIONES[v - 1]} PRAGMA user_version = ${v + 1}`));
   }
   return db;
 }

@@ -116,7 +116,7 @@ const boton = (texto, onclick, clase = 'chico') => h('button', { type: 'button',
 const seccion = (titulo, extra, ...c) => h('section', { class: 'seccion' }, h('div', { class: 'cabeza' }, h('h2', {}, titulo), extra), ...c);
 const lista = (items) => h('ul', { class: 'panel' }, items.map((i) => h('li', {}, i)));
 const vacio = (texto, btn) => h('div', { class: 'panel vacio' }, h('p', {}, texto), btn);
-const estado = (ok, texto) => h('span', { class: `estado ${ok ? 'ok' : 'ojo'}` }, texto);
+const estado = (ok, texto, grave) => h('span', { class: `estado ${ok ? 'ok' : grave ? 'mal' : 'ojo'}` }, texto);
 
 // ---------- Mes ----------
 function vistaMes(r) {
@@ -197,8 +197,8 @@ function filaCuenta(b, hoy) {
   return h('div', { class: 'fila apilada' },
     h('div', { class: 'cuerpo' }, h('b', {}, h('a', { href: `#resumen/cuenta-${b.id}`, title: 'Ver evolución' }, b.name)), h('span', { class: 'suave' }, nota)),
     h('div', { class: 'lado num' }, p ? plata(p.amount) : b.estimate ? h('span', { class: 'suave' }, `aprox. ${plata(b.estimate)}`) : null,
-      h('div', {}, estado(!!p, p ? 'Pagada' : atrasada ? 'Atrasada' : 'Pendiente'))),
-    !p && boton('Pagar', () => formGasto({ bill_id: b.id, bill_month: mes, category_id: b.category_id, detail: b.name, amount: b.estimate || null })));
+      h('div', {}, estado(!!p, p ? 'Pagada' : atrasada ? 'Atrasada' : 'Pendiente', atrasada))),
+    !p && boton('Pagar', () => formGasto({ bill_id: b.id, bill_month: mes, card_id: b.card_id, category_id: b.category_id, detail: b.name, amount: b.estimate || null })));
 }
 
 function filaMovimiento(m) {
@@ -208,7 +208,7 @@ function filaMovimiento(m) {
     onclick: () => formGasto({ ...m, id: m.expense_id, amount: m.total }),
   },
   h('span', { class: 'cuerpo' }, h('b', {}, m.detail), h('span', { class: 'suave' }, extra.join(', '))),
-  h('span', { class: 'lado num' }, plata(m.amount), m.installments > 1 && h('div', { class: 'suave' }, `cuota ${m.number} de ${m.installments}`)));
+  h('span', { class: 'lado num' }, h('span', { class: 'gasto' }, `-${plata(m.amount)}`), m.installments > 1 && h('div', { class: 'suave' }, `cuota ${m.number} de ${m.installments}`)));
 }
 
 // ---------- Resumen ----------
@@ -326,11 +326,14 @@ function vistaCuotas(compras) {
 }
 
 // ---------- Cuentas, tarjetas y ajustes ----------
+const FRECUENCIAS = { 1: 'Cada mes', 2: 'Cada 2 meses', 3: 'Cada 3 meses', 6: 'Cada 6 meses', 12: 'Cada año' };
+
 function vistaCuentas() {
   return [
     h('div', { class: 'cabeza' }, h('h1', {}, 'Cuentas mensuales'), boton('Agregar cuenta', () => formCuenta())),
     base.bills.length ? lista(base.bills.map((b) => h('div', { class: 'fila apilada' },
-      h('span', { class: 'cuerpo' }, h('b', {}, b.name), h('span', { class: 'suave' }, [b.category, b.due_day && `vence el día ${b.due_day}`].filter(Boolean).join(', '))),
+      h('span', { class: 'cuerpo' }, h('b', {}, b.name), h('span', { class: 'suave' }, [b.category, b.every_months > 1 && FRECUENCIAS[b.every_months].toLowerCase(), b.due_day && `vence el día ${b.due_day}${b.due_offset ? `, ${plural(b.due_offset, 'mes', 'meses')} después del cobro` : ''}`,
+        base.cards.find((c) => c.id === b.card_id)?.name].filter(Boolean).join(', '))),
       h('span', { class: 'lado num' }, b.active ? (b.estimate ? `aprox. ${plata(b.estimate)}` : '') : h('span', { class: 'suave' }, 'Archivada')),
       h('div', { class: 'acciones' }, boton('Ver evolución', () => irAEvolucion(`cuenta-${b.id}`)), boton('Editar', () => formCuenta(b))))))
       : vacio('Aquí van las cuentas que se repiten: luz, internet, gas, agua, teléfono, autopista, tag. Cada mes aparecerán como pendientes hasta que las pagues.'),
@@ -353,10 +356,13 @@ function vistaTarjetas() {
 }
 
 function vistaAjustes() {
+  const temas = opciones(window.tema.leer(), [['auto', 'Según el sistema'], ['light', 'Claro'], ['dark', 'Oscuro']]);
+  temas.addEventListener('change', () => window.tema.guardar(temas.value));
   return [
     h('div', { class: 'cabeza' }, h('h1', {}, 'Ajustes')),
     seccion('Categorías', boton('Agregar categoría', () => formCategoria()),
       lista(base.categories.map((c) => h('button', { type: 'button', class: 'fila', onclick: () => formCategoria(c) }, h('span', { class: 'cuerpo' }, c.name), h('span', { class: 'suave' }, 'Editar'))))),
+    seccion('Apariencia', null, h('div', { class: 'panel vacio' }, campo('Tema', temas, 'Se recuerda sólo en este equipo.'))),
     seccion('Sesión', null, h('div', { class: 'panel vacio' },
       h('p', {}, 'La contraseña se cambia en el servidor con ', h('code', {}, 'npm run clave'), '. Eso también cierra las demás sesiones.'),
       boton('Cerrar sesión', async () => {
@@ -563,14 +569,26 @@ function formCuenta(b) {
   const cat = opciones(b?.category_id, base.categories.map((c) => [c.id, c.name]));
   const vence = numero(b?.due_day, 1, 31);
   const est = inputMonto(b?.estimate);
-  const datos = () => ({ name: nombre.value, category_id: Number(cat.value), due_day: enteroDe(vence), estimate: leerMonto(est) });
+  const actual = mesDe(hoyLocal());
+  const cada = opciones(b?.every_months ?? 1, Object.entries(FRECUENCIAS));
+  const meses = Array.from({ length: 12 }, (_, i) => sumarMeses(actual, i));
+  if (b && !meses.includes(b.start_month)) meses.unshift(b.start_month);
+  const inicio = opciones(b?.start_month ?? actual, meses.map((m) => [m, mayus(mesLargo(m))]));
+  const plazo = opciones(b?.due_offset ?? 0, Array.from({ length: 12 }, (_, i) => [i, i ? `+${plural(i, 'mes', 'meses')}` : 'Mismo mes']));
+  const tarjetaFija = opciones(b?.card_id, [['', 'Sin tarjeta'], ...base.cards.filter((c) => c.active || c.id === b?.card_id).map((c) => [c.id, c.name])]);
+  const datos = () => ({
+    name: nombre.value, category_id: Number(cat.value), due_day: enteroDe(vence), estimate: leerMonto(est),
+    every_months: Number(cada.value), start_month: inicio.value, due_offset: Number(plazo.value), card_id: tarjetaFija.value ? Number(tarjetaFija.value) : null,
+  });
   abrirForm({
     titulo: b ? 'Editar cuenta' : 'Agregar cuenta',
     cuerpo: [
       campo('Nombre', nombre), campo('Categoría', cat),
       h('div', { class: 'par' }, campo('Día de vencimiento', vence, 'Opcional'), campo('Monto aproximado', est, 'Para proyectar el mes')),
+      h('div', { class: 'par' }, campo('Se cobra', cada), campo('Desde', inicio)),
+      h('div', { class: 'par' }, campo('Vence', plazo), campo('Se paga con', tarjetaFija)),
     ],
-    guardar: () => (b ? api('PUT', `cuentas/${b.id}`, datos()) : api('POST', 'cuentas', { ...datos(), start_month: mesDe(hoyLocal()) })),
+    guardar: () => (b ? api('PUT', `cuentas/${b.id}`, datos()) : api('POST', 'cuentas', datos())),
     borrar: b && (() => api('DELETE', `cuentas/${b.id}`)),
     archivar: b && { texto: b.active ? 'Archivar' : 'Reactivar', listo: b.active ? 'Cuenta archivada' : 'Cuenta reactivada', fn: () => api('PUT', `cuentas/${b.id}`, { ...datos(), active: !b.active }) },
   });

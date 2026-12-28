@@ -20,8 +20,13 @@ npm start        # http://127.0.0.1:4080
 - **Cambio del día habitual:** rige desde el mes actual; los anteriores no se mueven.
 - **Efectivo o débito:** cuenta en el mes de la fecha y queda pagado.
 - **Cuentas mensuales:** pagadas directo cuentan en el mes que cubren, aunque pagues unos días después. Pagadas con tarjeta, en el mes que factura la tarjeta.
+- **Cuentas no mensuales:** pueden cobrarse cada 2, 3, 6 o 12 meses y vencer meses después del cobro. Sólo aparecen pendientes en los meses que les toca.
 - **Tope mensual:** es uno solo para todos los meses y se compara con lo gastado más las cuentas por llegar. Avisa desde el 80%. Al anotar una compra en cuotas, el aviso revisa el mes de la primera; los siguientes se ven en «Próximos meses».
 - **Resumen de 12 meses:** el total y las categorías usan el mes facturado; una cuenta usa el mes que cubre cada pago. El promedio omite el mes en curso y los meses sin registro.
+
+## Colores
+
+La paleta Obsidian & Sage está en los primeros bloques de `public/styles.css`; el resto usa sólo `var(--...)` y una prueba lo revisa. El tema se elige en Ajustes y se recuerda en cada equipo. `public/manifest.webmanifest` repite el color de fondo porque ese formato no admite variables.
 
 ## Desarrollo con OpenSpec
 

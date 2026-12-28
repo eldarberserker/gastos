@@ -17,6 +17,13 @@ export function sumarMeses(mes, n) {
   return `${Math.floor(total / 12)}-${pad((total % 12) + 1)}`;
 }
 
+/** ¿Toca cobro en este mes? cada = meses entre cobros, contados desde inicio. */
+export function tocaCobro(inicio, cada, mes) {
+  const n = (m) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5));
+  const distancia = n(mes) - n(inicio);
+  return distancia >= 0 && distancia % cada === 0;
+}
+
 export function sumarDias(fecha, n) {
   const d = new Date(`${fecha}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);

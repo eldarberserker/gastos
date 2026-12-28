@@ -1,6 +1,6 @@
 // Guarda sólo la carcasa de la app. Los datos (/api) nunca se escriben en el teléfono.
-const CACHE = 'gastos-v1';
-const CARCASA = ['/', '/app.js', '/periodos.js', '/styles.css', '/manifest.webmanifest', '/icons/192.png'];
+const CACHE = 'gastos-v2';
+const CARCASA = ['/', '/app.js', '/periodos.js', '/tema.js', '/styles.css', '/manifest.webmanifest', '/icons/192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CARCASA)).then(() => self.skipWaiting()));

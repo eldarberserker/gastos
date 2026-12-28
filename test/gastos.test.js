@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { abrirDb } from '../src/db.js';
 import { crearApp } from '../src/app.js';
 import { crearStore } from '../src/store.js';
-import { fechaVencimiento, mesFacturacion, periodo, repartir, sumarMeses, esFecha, nivelTope } from '../public/periodos.js';
+import { fechaVencimiento, mesFacturacion, periodo, repartir, sumarMeses, esFecha, nivelTope, tocaCobro } from '../public/periodos.js';
 
 const HOY = '2026-12-28';
 const nuevo = (hoy = HOY) => {
@@ -140,6 +143,48 @@ test('historial: promedio sin mes actual ni vacíos, y todo o nada', () => {
   assert.throws(() => s.cargarHistorial(luz, { months: { '2026-03': 1, '2026-07': 2 } }), /ya tiene un pago/);
   assert.equal(s.evolucion('cuenta', luz).months[2].amount, null);
   for (const months of [{ '2026-12': 5 }, { '2027-01': 5 }, { '2026-03': 0 }, {}, null]) assert.throws(() => s.cargarHistorial(luz, { months }));
+});
+
+test('cuentas periódicas: anual con plazo, bimestral y tarjeta fija', () => {
+  assert.deepEqual(['2026-12', '2027-01', '2027-02', '2028-01'].map((m) => tocaCobro('2027-01', 12, m)), [false, true, false, true]);
+  const { s, cat, card, gasto } = nuevo();
+  const id = s.crearCuenta({ name: 'Membresía', category_id: cat.Otros, due_day: 31, due_offset: 2, estimate: 30000, every_months: 12, start_month: '2027-01', card_id: card });
+  assert.deepEqual(['2026-12', '2027-01', '2027-02'].map((m) => s.resumen(m).totals.bills_estimate), [0, 30000, 0]);
+  assert.equal(s.resumen('2027-01').bills[0].due_date, '2027-03-31');
+  gasto({ date: '2026-07-01', bill_id: id, bill_month: '2026-07' });
+  assert.equal(s.resumen('2026-07').bills.length, 1);
+  assert.throws(() => s.crearCuenta({ name: 'x', category_id: cat.Otros, every_months: 5 }), /frecuencia/);
+  const otra = s.crearTarjeta({ name: 'Otra', closing_day: 5 });
+  s.editarCuenta(id, { name: 'Membresía', category_id: cat.Otros, every_months: 2, card_id: otra });
+  assert.equal(s.resumen('2027-03').bills.length, 1);
+  assert.throws(() => s.borrarTarjeta(otra), /asociadas/);
+});
+
+test('migración: una base de la versión 1 conserva sus cuentas', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gastos-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const ruta = join(dir, 'v1.db');
+  let db = abrirDb(ruta);
+  db.exec(`INSERT INTO bills (name, category_id, start_month) VALUES ('Luz', 1, '2026-12');
+    ALTER TABLE bills DROP COLUMN card_id; ALTER TABLE bills DROP COLUMN due_offset;`);
+  const sql = db.prepare("SELECT sql FROM sqlite_master WHERE name='bills'").get().sql;
+  assert.match(sql, /every_months/);
+  db.exec('ALTER TABLE bills DROP COLUMN every_months; PRAGMA user_version = 1');
+  db.close();
+  db = abrirDb(ruta);
+  const b = crearStore(db, () => HOY).cuentas()[0];
+  assert.deepEqual([b.name, b.every_months, b.due_offset, b.card_id], ['Luz', 1, 0, null]);
+  db.close();
+});
+
+test('colores: sólo tokens, y ninguno fuera de sus bloques', () => {
+  const leer = (f) => readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
+  const color = /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|oklch)a?\(/i;
+  const css = leer('styles.css');
+  assert.doesNotMatch(css.slice(css.indexOf('* { box-sizing')), color);
+  for (const f of ['app.js', 'tema.js', 'index.html']) assert.doesNotMatch(leer(f), color, f);
+  const definidas = new Set([...css.matchAll(/(--[\w-]+):/g)].map((m) => m[1]));
+  for (const [, v] of css.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(definidas.has(v), v);
 });
 
 test('rechaza datos inválidos', () => {

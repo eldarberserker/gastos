@@ -1,7 +1,7 @@
 import { transaccion } from './db.js';
 import {
   esFecha, esMes, fechaEnMes, fechaVencimiento, hoyLocal, mesDe, mesFacturacion,
-  periodo, repartir, sumarMeses,
+  periodo, repartir, sumarMeses, tocaCobro,
 } from '../public/periodos.js';
 
 export class ErrorUsuario extends Error {
@@ -112,6 +112,9 @@ export function crearStore(db, hoy = hoyLocal) {
     if (q('SELECT 1 FROM expenses WHERE card_id=? LIMIT 1').get(id)) {
       throw new ErrorUsuario('Esta tarjeta tiene gastos. Archívala para conservar su historial.', 409);
     }
+    if (q('SELECT 1 FROM bills WHERE card_id=? LIMIT 1').get(id)) {
+      throw new ErrorUsuario('Hay cuentas asociadas a esta tarjeta. Cámbialas de tarjeta antes de eliminarla.', 409);
+    }
     q('DELETE FROM cards WHERE id=?').run(id);
   }
 
@@ -144,18 +147,23 @@ export function crearStore(db, hoy = hoyLocal) {
     ORDER BY b.active DESC, COALESCE(b.due_day, 99), b.name`).all().map((b) => ({ ...b, active: !!b.active }));
   function datosCuenta(d) {
     existe('categories', d.category_id, 'la categoría');
+    if (d.card_id != null) existe('cards', d.card_id, 'la tarjeta');
+    const cada = d.every_months ?? 1;
+    if (![1, 2, 3, 6, 12].includes(cada)) throw new ErrorUsuario('La frecuencia no es válida.');
     return [
       texto(d.name, 'el nombre de la cuenta', 60), d.category_id,
       diaOpcional(d.due_day, 'El día de vencimiento'),
       entero(d.estimate ?? 0, 'El monto estimado', 0, MONTO_MAX),
+      cada, entero(d.due_offset ?? 0, 'El plazo', 0, 11), d.card_id ?? null,
     ];
   }
-  const crearCuenta = (d) => Number(q('INSERT INTO bills (name, category_id, due_day, estimate, start_month) VALUES (?,?,?,?,?)')
+  const crearCuenta = (d) => Number(q('INSERT INTO bills (name, category_id, due_day, estimate, every_months, due_offset, card_id, start_month) VALUES (?,?,?,?,?,?,?,?)')
     .run(...datosCuenta(d), esMes(d.start_month) ? d.start_month : mesDe(hoy())).lastInsertRowid);
   function editarCuenta(id, d) {
     const antes = existe('bills', id, 'la cuenta');
     const activa = d.active === undefined ? antes.active : (d.active ? 1 : 0);
-    q('UPDATE bills SET name=?, category_id=?, due_day=?, estimate=?, active=? WHERE id=?').run(...datosCuenta(d), activa, id);
+    q(`UPDATE bills SET name=?, category_id=?, due_day=?, estimate=?, every_months=?, due_offset=?, card_id=?,
+      start_month=?, active=? WHERE id=?`).run(...datosCuenta(d), esMes(d.start_month) ? d.start_month : antes.start_month, activa, id);
   }
   function borrarCuenta(id) {
     existe('bills', id, 'la cuenta');
@@ -331,8 +339,8 @@ export function crearStore(db, hoy = hoyLocal) {
     const pagos = new Map(q(`SELECT e.*, t.name card FROM expenses e LEFT JOIN cards t ON t.id = e.card_id
       WHERE e.bill_month = ?`).all(mes).map((e) => [e.bill_id, e]));
     return cuentas()
-      .filter((b) => pagos.has(b.id) || (b.active && b.start_month <= mes))
-      .map((b) => ({ ...b, due_date: b.due_day ? fechaEnMes(mes, b.due_day) : null, payment: pagos.get(b.id) ?? null }));
+      .filter((b) => pagos.has(b.id) || (b.active && tocaCobro(b.start_month, b.every_months, mes)))
+      .map((b) => ({ ...b, due_date: b.due_day ? fechaEnMes(sumarMeses(mes, b.due_offset), b.due_day) : null, payment: pagos.get(b.id) ?? null }));
   }
 
   function resumen(mes) {
